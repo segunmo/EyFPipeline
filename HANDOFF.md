@@ -19,7 +19,7 @@ Hoy el experimento A vive en notebooks del equipo que **no están en este repo**
 1. Una **fábrica de modelos** (entrenamiento offline, en Google Cloud): FE → BO → evaluación → reentreno → catálogo de modelos. Los experimentos de A son configuraciones de esta fábrica.
 2. Un **pipeline de producción** que lee `input/<yyyymm>.csv`, aplica modelos del catálogo y escribe `output/churn_<yyyymm>.csv` y el reporte.
 
-Que el repo cubra las dos entregas es una propuesta. Confirmala con el alumno (§9, pregunta 1).
+**Confirmado por el alumno (2026-11-18):** el repo cubre las dos entregas. **Orden: primero la parte del alumno en el experimento colaborativo (A), después terminar el pipeline (B).** El alumno es de la comisión de los lunes, así que la consigna B aplica tal cual.
 
 ## 2. Mapa del repo
 
@@ -35,15 +35,17 @@ docs/
     diseno_experimental_rf_perfiles.md   detalle de la variante perfiles: v2 y v2.1, meses, límites (con gráficos embebidos)
     slides_experimento_colaborativo_borrador.pdf  slides de la presentación, con resultados parciales
   referencias/06_paper_facebook_ctr_2014.md  lectura del paper base (He et al. 2014)
-  baseline/                        vacío: va el notebook baseline del equipo (pendiente, §9)
+  baseline/modelo_baseline.ipynb   notebook baseline del equipo (el grupo control del colaborativo, §4.1)
 referencia/fe_duckdb/              feature engineering que ya usó el equipo (insumo, no es código del pipeline)
   feature_engineering_duckdb.py    correcciones + lags/deltas 1 y 2 con DuckDB
   FEATURE_ENGINEERING.md           cómo se usa y qué garantiza
   sql_features.sql                 la consulta generada
   reportes_corrida/                reportes de la corrida que produjo el parquet de data/features/
+referencia/modelos_baseline_equipo_manifiesto.csv  SHA-256 de los 6 modelos del baseline + su ganancia en 201910 (fixture)
 data/                              (fuera de git)
   competencia_02_crudo.csv.gz      dataset crudo completo
   features/competencia_02_202006_fe.parquet  salida del FE del equipo
+  modelos_baseline_equipo/         los 6 LightGBM finales del notebook (55 MB c/u, 2689 árboles)
 ```
 
 ## 3. Datos (verificado el 2026-11-18)
@@ -79,6 +81,32 @@ data/                              (fuera de git)
 - Test: ganancia en 201910, solo para comparar.
 
 Es "una referencia": cada experimento la puede adaptar, acordándolo con el tutor.
+
+### 4.1 El baseline real del equipo (`docs/baseline/modelo_baseline.ipynb`)
+
+Es el grupo control contra el que se comparan todas las variantes. La conversión a scripts tiene que reproducir **esto**, no las notas de la cátedra. Las diferencias con las notas están marcadas con ⚠.
+
+| Aspecto | Notebook del equipo |
+|---|---|
+| Datos | `competencia_02_202006_fe.parquet`, leído entero con pandas |
+| Predictores | las 762 columnas restantes después de sacar `clase_ternaria` y las columnas auxiliares. ⚠ **Incluye `numero_de_cliente` y `foto_mes` como features** (se confirma en `feature_names` de los modelos). |
+| Target | `clase_binaria2` = 1 si `clase_ternaria != 'CONTINUA'` (BAJA_1 ∪ BAJA_2) |
+| BO: train / valid | 201903–201906 (506.871 filas) / 201908 (131.775 filas) |
+| Espacio de búsqueda | `num_leaves` 5–200 (log), `feature_fraction` 0.2–0.4, `bagging_fraction` 0.2–0.6, `min_gain_to_split` 0.01–0.85, `min_sum_hessian_in_leaf` 1–150 (log). ⚠ `learning_rate` está **fijo en 0.005** y `min_data_in_leaf` **fijo en 0**: no se buscan, aunque las notas los listan. |
+| Fijos | `objective=binary`, `metric=auc`, `max_bin=31`, `bagging_freq=1`, `feature_fraction_bynode=0.2`, `is_unbalance=True`, `boost_from_average=True`, `feature_pre_filter=False`, `seed=12` |
+| Optimización | TPE (`seed=12`, `n_startup_trials=20`), estudio `Baseline_v1` en SQLite (la base no vino). Hasta 15.000 rondas con early stopping de `50 + 5/lr` = 1.050 rondas. Unos 10 min por trial. Se corrieron 67 trials en dos sesiones y el 67 se cortó a mano. |
+| Mejor trial | #56: AUC 0.93134. `num_leaves=182`, `feature_fraction=0.38217`, `bagging_fraction=0.54660`, `min_gain_to_split=0.80009`, `min_sum_hessian_in_leaf=116.416`, `best_iter=2689` |
+| Corte | ganancia en 201908 con el modelo de 201903–06 → máximo en **4.500 envíos** (209.55M) |
+| Final | ⚠ entrenado con **201903–201908** (no 03–06), 2.689 rondas fijas, semillas 1977, 1978, 2000, 2001, 2003 y 2007. Los modelos están en `data/modelos_baseline_equipo/`. |
+| Test 201910 | media de las ganancias de las 6 semillas: **288.75M a 4.500** (el corte de agosto) y **288.567M a 4.000** (el corte de las slides) |
+
+**Verificado el 2026-11-18:** los 6 modelos guardados, aplicados a 201910 del parquet, reproducen esos números exactos. Las huellas y las ganancias por semilla están en `referencia/modelos_baseline_equipo_manifiesto.csv`. Es el test de aceptación de la conversión: con los mismos hiperparámetros y semillas, los modelos regenerados tienen que dar esas ganancias. Si no salen idénticos (ver la nota de determinismo de abajo), la diferencia tiene que quedar explicada.
+
+Cosas del notebook para **no** portar tal cual. No cambian los resultados, pero hay que entenderlas:
+- `clase_peso` y `clase_binaria1` comparan contra `'BAJA+2'`/`'BAJA+1'`, pero el parquet usa `BAJA_2`/`BAJA_1`. Por eso todos los pesos quedan en 1.0 y `clase_binaria1` queda toda en 0. No afectan porque la BO y el final no usan pesos ni `binaria1`. `lgb_gan_eval` está definida y nunca se usa.
+- Los modelos se entrenaron sin `deterministic` ni `force_row_wise` y con `num_threads=0`. Puede que con otra máquina o cantidad de threads no salgan bit a bit iguales. Medirlo.
+- El corte quedó escrito a mano (`corte_manual = 4500`). Coincide con el máximo de agosto, pero el pipeline lo tiene que **calcular** desde agosto. Las slides informan 4.000: unificar con el equipo.
+- Que `numero_de_cliente` y `foto_mes` sean features es una decisión heredada y discutible: el id no generaliza y el mes cambia en producción. Para el colaborativo se mantiene (ceteris paribus con el equipo). Para el pipeline B, evaluar sacarlos como un cambio aparte.
 
 **Diseño del equipo** (`docs/equipo/`). Hipótesis H1: los splits y predicciones del RF capturan interacciones que, codificadas como variables, mejoran a LightGBM. H0: ninguna representación RF mejora la ganancia. Hay tres variantes:
 
@@ -130,7 +158,7 @@ Antecedentes que el diseño tiene que tener en cuenta:
    - La semilla se pasa a **todo** el azar: LightGBM, el sampler de Optuna, RF y bootstrap, particiones.
    - Versiones fijadas y un chequeo rápido de determinismo (modelo: `../EyF/competencia/verificar_determinismo.py`).
    - Modelos y predicciones guardados con huella SHA-256 en un manifiesto versionado (modelo: `../EyF/competencia/src/modelos.py`).
-2. **Semillas en la configuración, nunca escritas en el código.** Las notebooks del equipo usan 1977, 1978, 2000, 2001, 2003 y 2007 para LGBM y 12 para el RF. Las del alumno están en `../EyF/competencia/src/config.py` (`SEMILLAS`). La materia exige semillas propias. Cuáles usar en el repo compartido es una decisión pendiente (§9).
+2. **Semillas en la configuración, nunca escritas en el código.** **Decisión (2026-11-18):** se usan las del equipo, `12` para Optuna y RF y `[1977, 1978, 2000, 2001, 2003, 2007]` para los LightGBM finales, en un solo archivo de configuración. Ahí tiene que quedar un comentario que diga que **pueden cambiarse más adelante** (por ejemplo, por las semillas propias de cada integrante, que la materia pide; las del alumno están en `../EyF/competencia/src/config.py`). Con las semillas centralizadas, cambiarlas es tocar una sola línea.
 3. **Ceteris paribus:** un experimento es un archivo de configuración que cambia un solo eje respecto del baseline.
 4. **Integridad de meses:** la regla de §3, aplicada por el código (falla si se configura un mes prohibido).
 5. **Paridad entre entrenamiento y producción:** las features se calculan con **el mismo código** en los dos pipelines. Producción recibe un mes crudo y necesita la historia (lag 2 = dos meses antes). Las correcciones por mes del FE del equipo están definidas solo para 2019. Hay que decidir qué hacer en meses nuevos y dejarlo documentado.
@@ -168,18 +196,23 @@ Antecedentes que el diseño tiene que tener en cuenta:
 - Con un solo mes de test, ±3M es ruido. Comparar distribuciones por semilla, y si se puede, más de una ventana.
 - Registrar también lo que no funcionó.
 
-## 9. Preguntas abiertas para el alumno
+## 9. Preguntas para el alumno
 
-1. ¿El repo es para **las dos entregas** (A y B), o solo para A?
-2. ¿Dónde está **el notebook baseline del equipo** y las notebooks de perfiles (v2 y v2.1, `Comparacion_ganancias.ipynb`, `datos/procedencia.json`)? No vinieron. Van en `docs/baseline/`.
+Resueltas el 2026-11-18:
+- **Alcance:** las dos entregas; primero A (la parte del alumno en el colaborativo), después B.
+- **Baseline:** `docs/baseline/modelo_baseline.ipynb` + los modelos en `data/modelos_baseline_equipo/` (§4.1).
+- **Semillas:** las del equipo, con un comentario de que pueden cambiar (§6.2).
+- **Comisión:** el alumno es de la de los lunes; la consigna B aplica.
+- **Slides con nombres:** se versionan tal cual.
+
+Abiertas:
+1. ¿Cuál es exactamente **"la parte del alumno"** del colaborativo? ¿Alguna de las variantes pendientes (logística o probabilidades RF), los controles, o la conversión de perfiles?
+2. ¿Dónde están las notebooks de perfiles (v2 y v2.1, `Comparacion_ganancias.ipynb`, `datos/procedencia.json`)? ¿Hacen falta acá?
 3. ¿Hace falta `competencia_02_202006.csv` (el CSV con clase de la cátedra), o alcanza con reconstruir la clase desde el crudo?
 4. Falta `test_feature_engineering_duckdb.py`, que `FEATURE_ENGINEERING.md` menciona. ¿Existe?
-5. **Semillas:** ¿las del equipo (1977…) o semillas propias por integrante?
-6. La consigna B dice "la cátedra de los lunes", y el alumno es de la comisión jueves. ¿Aplica igual?
-7. Las slides `pipeline_competencia_2.html` proponen otro calendario: entrenar con 201901–201910, validar en 201911, testear en 201912 y predecir 202002. Choca con las notas (201911 solo tiene BAJA+1 y 201912 no tiene clase). ¿Cuál vale para el pipeline?
-8. GCP: proyecto, región, tipo de VM y créditos. ¿Cada integrante corre en su proyecto?
-9. ¿Fecha y usuarios para compartir el repo de GitHub? (Crear el remoto y hacer push lo decide el alumno.)
-10. El borrador de slides tiene los nombres del equipo y texto de relleno en "Sesgos". ¿Se versiona tal cual en un repo que va a ser público?
+5. **Calendario del pipeline B:** las slides (`pipeline_competencia_2.html`) entrenan con 201901–201910, validan en 201911, testean en 201912 y predicen 202002. Eso choca con las notas (201911 solo tiene BAJA+1 y 201912 no tiene clase). ¿Cuál vale? (No bloquea A.)
+6. GCP: proyecto, región, tipo de VM y créditos. El notebook corrió en el entorno estándar con el bucket en `/home/ds/buckets/b1/C2/` y Python 3.14. ¿Se sigue usando ese?
+7. ¿Fecha y usuarios para compartir el repo de GitHub? (Crear el remoto y hacer push lo decide el alumno.)
 
 ## 10. Referencias en `../EyF`
 
@@ -198,11 +231,20 @@ El código de `../EyF/competencia/src/` se puede copiar y adaptar, pero este rep
 
 ## 11. Primeros pasos sugeridos
 
-1. Resolver con el alumno las preguntas 1, 2, 5 y 7 de §9.
-2. Escribir `docs/arquitectura.md`: respuestas a las 5 preguntas de las slides y decisiones de meses, sin código.
-3. Etapas 1–2 de la fábrica: datos y features reproducibles, verificando igualdad contra `data/features/competencia_02_202006_fe.parquet`, ordenado por clave.
-4. Baseline en scripts: BO + semillas + ganancia en 201910, con números cerca de 288.567M a 4.000 envíos con las mismas semillas del equipo.
-5. Generar `input/202001.csv` … `input/202006.csv` desde el crudo y un esqueleto de producción que corra en ≤15 min.
+**Fase A (colaborativo, primero):**
+1. Aclarar con el alumno la pregunta 1 de §9: cuál es su parte.
+2. Configuración + carga de datos: leer el parquet del equipo **ordenado por clave**, con las semillas centralizadas y la guarda de meses.
+3. Baseline en scripts (§4.1), en dos pasos:
+   - Evaluación: cargar los 6 modelos guardados y reproducir `referencia/modelos_baseline_equipo_manifiesto.csv` (es rápido; ya se verificó que da exacto).
+   - Reentreno: los 6 finales con los HP del trial 56 y 2.689 rondas. Comparar contra esas ganancias.
+   - La BO completa (≈67 trials × 10 min ≈ 11 h) va en GCP, y solo si hace falta.
+4. Una etapa de "features extra" enchufable (RF: perfiles, probabilidades, hojas), con OOB en train y control sin target. Implementar la variante que le toque al alumno.
+5. Tabla y curvas comparativas contra el baseline: Δ pareado por semilla a un corte elegido en agosto.
+
+**Fase B (pipeline, después):**
+6. `docs/arquitectura.md`: respuestas a las 5 preguntas de las slides y decisiones de meses, sin código.
+7. Datos y features desde el crudo, verificando igualdad contra `data/features/competencia_02_202006_fe.parquet`.
+8. Generar `input/202001.csv` … `input/202006.csv` desde el crudo y un esqueleto de producción que corra en ≤15 min.
 
 ## 12. Estado
 
@@ -210,3 +252,4 @@ El código de `../EyF/competencia/src/` se puede copiar y adaptar, pero este rep
 |---|---|
 | 2026-11-18 | Repo creado: handoff, `CLAUDE.md`, `README.md`, `.gitignore`, lectura del paper. |
 | 2026-11-18 | Se ordenó el material del alumno: consignas → `docs/catedra/`, diseño y slides del equipo → `docs/equipo/`, FE del equipo → `referencia/fe_duckdb/`, dataset y parquet → `data/`. Se borró una segunda copia byte a byte idéntica de los archivos de FE. Se verificó el contenido del crudo y del parquet (§3). Sin código todavía. |
+| 2026-11-18 | Llegó el baseline del equipo. El notebook pasó a `docs/baseline/` y los 6 modelos a `data/modelos_baseline_equipo/`. Se documentó el baseline real (§4.1) con sus diferencias contra las notas. Se verificó que los modelos reproducen 201910 (288.567M a 4.000, 288.75M a 4.500) y se guardó el manifiesto. Respuestas del alumno incorporadas (§1, §6.2, §9). |

@@ -13,7 +13,7 @@ Repo del equipo para la Segunda Competencia de Data Mining en Economía y Finanz
 docs/catedra/      consignas de la cátedra (baseline del colaborativo, pipeline productivo)
 docs/equipo/       diseño experimental y slides del equipo
 docs/referencias/  lecturas de apoyo (paper de Facebook 2014)
-docs/baseline/     notebook baseline del equipo (pendiente)
+docs/baseline/     notebook baseline del equipo (grupo control del colaborativo)
 referencia/        feature engineering con DuckDB que ya usó el equipo
 data/              dataset crudo y features (fuera de git)
 ```

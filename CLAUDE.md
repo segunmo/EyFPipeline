@@ -10,7 +10,8 @@ Idioma: español rioplatense; los términos técnicos quedan en inglés.
 - `docs/catedra/` son las consignas: mandan sobre todo lo demás y no se editan. `docs/equipo/` y `referencia/` son insumos del equipo: se leen, no se reescriben.
 - Meses: estrategias y modelos solo con 201901–201912. Colaborativo: test en 201910, y 201911–12 no se usan. Desde 202001, el crudo solo sirve para simular `input/`; lo posterior a 202006 no se toca. El código lo tiene que hacer cumplir.
 - Determinismo: orden de filas fijo (`ORDER BY foto_mes, numero_de_cliente`), `deterministic=True` + `force_row_wise=True` en LightGBM, la semilla pasada a todo el azar, versiones fijadas. Dos corridas tienen que dar las mismas huellas.
-- Semillas solo desde la configuración, nunca escritas a mano en el código.
+- Semillas solo desde la configuración, nunca escritas a mano en el código (por ahora las del equipo: 12 y 1977…2007; pueden cambiar).
+- Orden de trabajo: primero el colaborativo (A), después el pipeline (B). El baseline a reproducir es `docs/baseline/modelo_baseline.ipynb` (HANDOFF §4.1).
 - Las features se calculan con el mismo código en entrenamiento y en producción.
 - Ceteris paribus: un experimento = una configuración que cambia un solo eje respecto del baseline.
 - Repo público y compartido: nada de datos (`data/`, `input/`, `output/`), modelos, credenciales, tokens ni rutas absolutas en git.
