@@ -86,6 +86,8 @@ Es "una referencia": cada experimento la puede adaptar, acordándolo con el tuto
 
 Es el grupo control contra el que se comparan todas las variantes. La conversión a scripts tiene que reproducir **esto**, no las notas de la cátedra. Las diferencias con las notas están marcadas con ⚠.
 
+**Regla del alumno:** ante una diferencia entre las notas y el baseline del equipo, gana el del equipo, y la diferencia se registra en **`docs/DESVIOS_BASELINE.md`** (D1–D8 por ahora). Si aparece una nueva al portar el código, sumala ahí y marcá la línea con `# DESVÍO D<n>`.
+
 | Aspecto | Notebook del equipo |
 |---|---|
 | Datos | `competencia_02_202006_fe.parquet`, leído entero con pandas |

@@ -10,6 +10,7 @@ Repo del equipo para la Segunda Competencia de Data Mining en Economía y Finanz
 ## Estructura
 
 ```
+docs/DESVIOS_BASELINE.md  diferencias entre las notas de la cátedra y nuestro baseline (gana el nuestro)
 docs/catedra/      consignas de la cátedra (baseline del colaborativo, pipeline productivo)
 docs/equipo/       diseño experimental y slides del equipo
 docs/referencias/  lecturas de apoyo (paper de Facebook 2014)

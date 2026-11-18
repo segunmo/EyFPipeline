@@ -7,7 +7,7 @@ Repo del equipo para DMEyF 2026 (UBA): el pipeline productivo de la Segunda Comp
 Idioma: español rioplatense; los términos técnicos quedan en inglés.
 
 ## Reglas cortas (el detalle está en HANDOFF.md §3 y §6)
-- `docs/catedra/` son las consignas: mandan sobre todo lo demás y no se editan. `docs/equipo/` y `referencia/` son insumos del equipo: se leen, no se reescriben.
+- `docs/catedra/` son las consignas y no se editan. **Excepción, el baseline:** si el baseline del equipo (`docs/baseline/`) difiere de las notas de la cátedra, se mantiene el del equipo y la diferencia se anota en `docs/DESVIOS_BASELINE.md`. En el código va un comentario `# DESVÍO D<n>` en la línea que la implementa. `docs/equipo/` y `referencia/` son insumos del equipo: se leen, no se reescriben.
 - Meses: estrategias y modelos solo con 201901–201912. Colaborativo: test en 201910, y 201911–12 no se usan. Desde 202001, el crudo solo sirve para simular `input/`; lo posterior a 202006 no se toca. El código lo tiene que hacer cumplir.
 - Determinismo: orden de filas fijo (`ORDER BY foto_mes, numero_de_cliente`), `deterministic=True` + `force_row_wise=True` en LightGBM, la semilla pasada a todo el azar, versiones fijadas. Dos corridas tienen que dar las mismas huellas.
 - Semillas solo desde la configuración, nunca escritas a mano en el código (por ahora las del equipo: 12 y 1977…2007; pueden cambiar).
