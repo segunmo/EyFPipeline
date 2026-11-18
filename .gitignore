@@ -36,6 +36,11 @@ logs/
 
 # Excepción: reportes chicos de metadatos (esquemas, conteos por mes), sin datos de clientes
 !referencia/**/reportes_corrida/*.csv
+# Excepción: manifiestos de huellas (SHA-256 + ganancias), sin datos de clientes
+!referencia/*_manifiesto.csv
+# Excepción: resultados agregados de los experimentos (curvas, métricas, huellas).
+# Regla: en resultados/ NUNCA va una fila por cliente; eso va a work/.
+!resultados/**/*.csv
 
 # Carpetas del pipeline productivo (los CSV mensuales de entrada y salida)
 input/

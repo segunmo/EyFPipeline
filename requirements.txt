@@ -1,0 +1,13 @@
+# Versiones EXACTAS (Python 3.14.2). Son las mismas de ../EyF/requirements-lock.txt.
+# No actualizar sin volver a verificar las huellas: LightGBM y sklearn cambian resultados entre versiones.
+# Instalar: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+numpy==2.5.3
+pandas==3.0.5
+scipy==1.18.1
+scikit-learn==1.9.1
+lightgbm==4.7.0
+duckdb==1.5.5
+pyarrow==25.0.1
+joblib==1.6.0
+psutil==7.2.2
+pytest==9.2.0
