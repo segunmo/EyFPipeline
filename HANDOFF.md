@@ -1,149 +1,212 @@
-# HANDOFF — EyFPipeline (Experimento Colaborativo, DMEyF 2026)
+# HANDOFF — EyFPipeline (DMEyF 2026, Segunda Competencia + Experimento Colaborativo)
 
-Documento de traspaso para el agente que trabaje en este repo. Escrito el 2026-11-18 desde el repo hermano `../EyF` (el espacio de trabajo personal del alumno en la materia). Ese repo es de **solo lectura** para vos: consultalo, no lo modifiques salvo pedido explícito.
+Documento de traspaso para el agente que trabaje en este repo. Lo escribió un agente desde el repo hermano `../EyF` (el espacio personal del alumno en la materia), el 2026-11-18. Actualizado el mismo día con el material de la cátedra y del equipo. `../EyF` es de **solo lectura** para vos: consultalo, no lo modifiques.
 
 Idioma: español rioplatense; los términos técnicos quedan en inglés.
 
 ---
 
-## 1. Qué es esto y para qué
+## 1. Qué es este repo
 
-Repo **compartido con compañeros** para el *Experimento Colaborativo* (20% de la nota de la materia Data Mining en Economía y Finanzas, UBA). Tiene que pasar de un **notebook baseline** a un **pipeline de scripts** que corra de punta a punta en **Google Cloud**.
+Repo **compartido por el equipo** (Pedro Bosch, Pedro Franz y Segundo Molina). En algún momento va a ser público. Sirve para dos entregas que comparten datos, features y código:
 
-Objetivo de este repo, en orden:
-1. Convertir el notebook baseline de la cátedra en scripts ejecutables, modulares y configurables (sin cambiar los resultados).
-2. Armar el pipeline completo para Google Cloud: datos en un bucket, corrida en una VM, resultados de vuelta al bucket, todo reanudable y reproducible.
-3. Dejarlo listo para que cada integrante corra **experimentos ceteris paribus** sobre el baseline (un archivo de configuración por experimento, cambiando un solo eje).
+| Entrega | Peso | Qué piden | Consigna |
+|---|---|---|---|
+| **A. Experimento Colaborativo** | 20% de la materia | ¿Las features supervisadas sacadas de un Random Forest mejoran al LightGBM baseline? Se entrega un video grupal. | `docs/catedra/notas_baseline_colaborativo.md` |
+| **B. Pipeline productivo** (Segunda Competencia) | 40% de la nota de la segunda competencia | Un pipeline de entrenamiento (fábrica de modelos, offline) y uno de producción (≤15 min por mes) que generan scores y un reporte acumulativo. | `docs/catedra/consigna_pipeline_productivo.md` y `docs/catedra/pipeline_competencia_2.html` |
 
-## 2. Insumos que el alumno va a agregar (todavía NO están)
+Hoy el experimento A vive en notebooks del equipo que **no están en este repo** (ver §9). El objetivo es pasar todo a scripts:
+1. Una **fábrica de modelos** (entrenamiento offline, en Google Cloud): FE → BO → evaluación → reentreno → catálogo de modelos. Los experimentos de A son configuraciones de esta fábrica.
+2. Un **pipeline de producción** que lee `input/<yyyymm>.csv`, aplica modelos del catálogo y escribe `output/churn_<yyyymm>.csv` y el reporte.
 
-| Insumo | Dónde va | Estado |
+Que el repo cubra las dos entregas es una propuesta. Confirmala con el alumno (§9, pregunta 1).
+
+## 2. Mapa del repo
+
+```
+HANDOFF.md, CLAUDE.md, README.md
+docs/
+  catedra/                         consignas de la cátedra (no se editan)
+    notas_baseline_colaborativo.md   baseline del colaborativo + formato de entrega (video)
+    consigna_pipeline_productivo.md  consigna técnica y criterios de evaluación del pipeline
+    pipeline_competencia_2.html      slides de clase: los dos pipelines y las 5 preguntas de diseño
+  equipo/                          diseño y avances del equipo (borradores)
+    diseno_experimental_resumen_v2.md    las 3 variantes (logística, probabilidades RF, perfiles RF)
+    diseno_experimental_rf_perfiles.md   detalle de la variante perfiles: v2 y v2.1, meses, límites (con gráficos embebidos)
+    slides_experimento_colaborativo_borrador.pdf  slides de la presentación, con resultados parciales
+  referencias/06_paper_facebook_ctr_2014.md  lectura del paper base (He et al. 2014)
+  baseline/                        vacío: va el notebook baseline del equipo (pendiente, §9)
+referencia/fe_duckdb/              feature engineering que ya usó el equipo (insumo, no es código del pipeline)
+  feature_engineering_duckdb.py    correcciones + lags/deltas 1 y 2 con DuckDB
+  FEATURE_ENGINEERING.md           cómo se usa y qué garantiza
+  sql_features.sql                 la consulta generada
+  reportes_corrida/                reportes de la corrida que produjo el parquet de data/features/
+data/                              (fuera de git)
+  competencia_02_crudo.csv.gz      dataset crudo completo
+  features/competencia_02_202006_fe.parquet  salida del FE del equipo
+```
+
+## 3. Datos (verificado el 2026-11-18)
+
+**`data/competencia_02_crudo.csv.gz`** (711 MB). Tiene 154 columnas y **ninguna de clase**, con 32 meses de **201901 a 202108**: de 123.916 filas en 201901 a 164.647 en 202108. Separador `,`, con encabezado.
+
+**`data/features/competencia_02_202006_fe.parquet`** (842 MB) es la salida de `referencia/fe_duckdb/`:
+- 1.563.565 filas: los 12 meses de 2019.
+- 763 columnas: 2 claves, `clase_ternaria` y 152 variables × (original, lag 1, lag 2, delta 1, delta 2).
+- Se generó desde `competencia_02_202006.csv`, un archivo **con** `clase_ternaria` hasta 202006 que **no está en el repo**. Los conteos de clase por mes están en `reportes_corrida/target_y_filas_por_mes.csv`.
+- Etiquetas con guion bajo: `BAJA_1`, `BAJA_2`, `CONTINUA` (en la Primera Competencia eran `BAJA+1` y `BAJA+2`). En 201911 solo queda `BAJA_1` y en 201912 no hay clase.
+- El FE aplica estas correcciones antes de crear features (detalle en `reportes_corrida/correcciones_por_mes.csv`):
+  - ceros → NULL en `mrentabilidad`, `mcomisiones`, `mpasivos_margen`, etc. en 201905 y 201910, y en los débitos automáticos de Visa en 201904
+  - `chomebanking_transacciones` en NULL entre 201905 y 201909
+  - cierres ≤ 0 en NULL en 201904 y 201907
+  - cambio de signo de `mactivos_margen`
+
+**Reglas de uso de meses (de las consignas):**
+- Las estrategias y los modelos se definen **solo con 201901–201912**. 201912 no tiene target.
+- **Colaborativo:** train 201903–201906, validación (BO) 201908, test 201910 (solo para la comparación final). 201911 y 201912 no se usan.
+- **Pipeline:** hay que dejarlo funcionando con la secuencia **202001 → 202006** como archivos de entrada simulados. En la clase, la cátedra entrega 202007, 202008 y 202009.
+- El `.gz` llega hasta 202108, mucho más allá de lo permitido. **Nada a partir de 202001 se usa para entrenar ni para decidir.** De 202001 a 202006 solo se usan para generar los CSV de `input/` (sin clase), y lo posterior a 202006 no se toca. Que el código lo haga cumplir.
+- La clase se puede reconstruir desde el crudo (ver `../EyF/competencia/preparar_datos.py`): BAJA+1 si el cliente no está en t+1, BAJA+2 si está en t+1 pero no en t+2. Antes de usar un target reconstruido, verificar que coincide con los conteos de `target_y_filas_por_mes.csv` (columna `entrada`).
+
+## 4. Entrega A — Experimento Colaborativo
+
+**Baseline de la cátedra** (`notas_baseline_colaborativo.md`):
+- Datos: 2019.
+- Features: lag y delta 1 y 2.
+- Train: 201903–201906 completos, sin sampling, con BAJA+1 y BAJA+2 juntas como positivo.
+- Optuna sobre `num_leaves`, `learning_rate`, `min_data_in_leaf`, `feature_fraction` y `bagging_fraction`, con `bagging_freq` ≥ 1. Los rangos los define el equipo.
+- El AUC en 201908 ordena la BO y hace early stopping.
+- Test: ganancia en 201910, solo para comparar.
+
+Es "una referencia": cada experimento la puede adaptar, acordándolo con el tutor.
+
+**Diseño del equipo** (`docs/equipo/`). Hipótesis H1: los splits y predicciones del RF capturan interacciones que, codificadas como variables, mejoran a LightGBM. H0: ninguna representación RF mejora la ganancia. Hay tres variantes:
+
+| # | Variante | Estado |
 |---|---|---|
-| Guía de la tarea (documento del alumno) | `docs/guia/` | pendiente |
-| Notebook baseline de la cátedra | `docs/baseline/` (original, sin tocar) | pendiente |
+| 1 | Hojas del RF → one-hot → regresión logística regularizada (adaptación del paper) | pendiente |
+| 2 | Probabilidades RF (media, desvío, P10–P90, rango, IQR) como features de LGBM | pendiente |
+| 3 | Perfiles de hojas: proporción de árboles cuyo último split usa cada variable. v2 = HP del baseline; v2.1 = LGBM reoptimizado | hecho, en notebooks |
 
-**La guía manda.** Si algo de este handoff contradice la guía, gana la guía; anotá la diferencia en la sección 9 de este archivo. Si los insumos no están cuando arranques, frená y pedíselos al alumno: no inventes el baseline.
+Calendario del equipo:
 
-## 3. El problema (resumen; detalle en `../EyF/CLAUDE.md`)
+| Etapa | Ajuste | Evaluación |
+|---|---|---|
+| Optuna del RF | 201903–05 | AUC en 201906 |
+| RF definitivo | 201903–06 | features OOB en 201903–06; con todos los árboles en 07, 08 y 10 |
+| LGBM de desarrollo | 201903–06 | 201908 |
+| LGBM final, 6 semillas | 201903–08 | ganancia en 201910 |
 
-- Dataset cliente-mes de un banco argentino (`numero_de_cliente`, `foto_mes`), titulares de Paquete Premium. Se predice la baja (churn).
-- `clase_ternaria`: `CONTINUA`, `BAJA+1` (no está en t+1), `BAJA+2` (está en t+1 pero no en t+2; es el positivo de negocio). Se construye con window functions `lead()` (ver `../EyF/clases/z101_target_sql.ipynb` y `../EyF/competencia/preparar_datos.py`). Los 2 últimos meses quedan sin clase.
-- Ganancia: estimular a un BAJA+2 = **+1.072.500**; a cualquier otro = **−27.500**. Umbral de equilibrio 0.025. Implementación de referencia: `../EyF/competencia/src/ganancia.py`.
-- La ganancia es **ruidosa**: se comparan distribuciones sobre varias semillas, nunca un número suelto.
+Resultados parciales (slide 8: octubre, 4.000 envíos, media de 6 semillas, en millones): baseline **288.567**, perfiles con HP fijos **293.333 (+1.65%)**, perfiles reoptimizados **291.683 (+1.08%)**. Las curvas se cruzan según el corte.
 
-## 4. El baseline (lo que se sabe antes de ver el notebook)
+Antecedentes que el diseño tiene que tener en cuenta:
+- **Un compañero de otro equipo** (`../EyF/research/Baseline y features RF.html`) encontró que un control sin target (un embedding no supervisado) **empata** con las features RF (+3.4M contra +3.1M). Sin ese control no se puede atribuir la mejora al RF. Sumarlo como variante.
+- **La Primera Competencia** (`../EyF/competencia/experimentos/037*`): usar las hojas del RF como features perdió −46M (como categóricas) y −12M (como numéricas).
+- **El tutor** pidió mostrar qué aporta el RF que no aporte una iteración más de LightGBM. El control natural es stacking o blend con un LGBM out-of-fold.
 
-Según lo que comunicó la cátedra (nov-2026) y lo que replicó un compañero (`../EyF/research/Baseline y features RF.html`). **Verificar todo contra el notebook**:
+**Formato de entrega:** un video grupal con hipótesis, diseño, limitaciones, resultados, y conclusiones con próximos pasos. La bibliografía va por Zulip. El cap. 8 de `../EyF/docs/DMEyF_2026.md` describe la dinámica de los grupos A y B.
 
-| Etapa | Baseline |
-|---|---|
-| Datos | Solo meses de 2019. El target se calcula **después** de recortar a 2019 (201911 queda solo con BAJA+1, 201912 sin clase). |
-| Features | 152 variables originales + lag 1, lag 2, delta 1 y delta 2 de cada una (≈760 columnas). |
-| Train | 201903–201906 completos, **sin undersampling**. Positivo = BAJA+1 ∪ BAJA+2. |
-| Validación | 201908. El **AUC de BAJA+2** ordena los trials de Optuna y hace early stopping. |
-| Hiperparámetros | Optuna (BO) sobre `num_leaves`, `learning_rate`, `min_data_in_leaf`, `feature_fraction`, `bagging_fraction`; `bagging_freq = 1`. |
-| Test | **201910**, medido por ganancia. Solo para la comparación final, nunca para elegir nada. |
-| Prohibido | 201911 y 201912 (no usarlos para nada). |
+## 5. Entrega B — Pipeline productivo (resumen de la consigna)
 
-Números de referencia del compañero (para chequear que la conversión reproduce): 100 trials ≈ 2 h 20 min; mejor trial AUC 0.9147 en 201908; 201910 = **282.78M** con 5.450 envíos; con 5 semillas el desvío es ≈0.89M. Esos números dependen de sus semillas, así que con otras semillas solo deberían quedar cerca.
-
-Ojo: el libro (`../EyF/docs/DMEyF_2026.md` §8.11) habla de un "workflow-inicial" que entrena con **18 meses**. Eso no coincide con el baseline 2019 de arriba. Preguntale al alumno cuál vale (ver §9).
-
-## 5. El tema del alumno dentro del colaborativo
-
-Usar variables derivadas de un **Random Forest** como features de LightGBM (score, dispersión entre árboles, hojas, proximidades, perfiles de hojas, lags del score). Se inspira en el paper de Facebook 2014 (GBDT → LR); la lectura del alumno está en `docs/referencias/06_paper_facebook_ctr_2014.md`. La regresión logística queda descartada.
-
-Lo que ya se sabe:
-- El tutor advirtió que esto es un ensamble de segundo orden: hay que mostrar qué aporta el RF que **no** aporte una iteración más de LightGBM.
-- En la Primera Competencia (`../EyF/competencia/experimentos/037*`), usar las hojas de RF como features **perdió** −46M (como categóricas) y −12M (como numéricas).
-- Un compañero ya corrió x001 (prob. del RF, +3.1M), x002 (+ dispersión, +2.9M) y x003 (control sin target, +3.4M): el **control empata**, así que no hay efecto atribuible al RF. Lección de diseño: siempre incluir controles (embedding sin target, blend y stacking con un LGBM-OOF) y OOF agrupado por cliente para evitar leakage.
-
-**Esto no es lo primero que hay que hacer.** Primero va el pipeline (secciones 6 y 7). El pipeline tiene que permitir enchufar "features extra" como una etapa configurable, pero no implementes los experimentos RF hasta que el alumno lo pida.
+- **Entrada:** `input/<yyyymm>.csv`, separado por coma, con encabezado y sin clase. Cada archivo se procesa **una sola vez**. Se dispara a mano.
+- **Salida:** `output/churn_<yyyymm>.csv` con `numero_de_cliente`, `probabilidad` y `enviar` (1/0). Se pueden agregar campos con valor comercial.
+- **≥ 2 modelos o estrategias** corriendo, pero **una sola recomendación** por cliente. Las demás se comparan en el reporte.
+- **≤ 15 minutos por mes**, desde que se copia el archivo hasta que están la salida y el reporte. Las slides dicen "en una laptop". Se puede reentrenar mes a mes si entra en ese tiempo.
+- **Reporte acumulativo**, actualizado con cada mes. Algunas métricas se pueden calcular sin clase (drift, distribución de scores); otras recién dos meses después, cuando se conoce la clase. Hay que guardar el estado entre meses.
+- **Stack:** libre; "un script o una secuencia de scripts es una excelente elección".
+- **Antes de la clase:** dejarlo probado con 202001 a 202006, con un README claro, y compartir el repo de GitHub (la fecha y los usuarios están "a definir").
+- **Criterios (en partes iguales, compensables):**
+  - calidad y estabilidad de los scores
+  - exploración (alejarse del baseline, con justificación)
+  - medición (qué informa el reporte y cómo)
+  - industrialización (claro, reemplazable, operable por todo el equipo)
+- Las slides (`pipeline_competencia_2.html`) separan **entrenamiento** (lento, offline) de **producción** (rápida, sin optimizar: carga modelos ya hechos y a lo sumo recalibra). Plantean 5 preguntas de diseño: historia, features, entrenamiento, producción y reporte. Contestalas por escrito en un documento de arquitectura antes de codificar.
 
 ## 6. Requisitos no negociables
 
-1. **Reproducible y determinista.** Mismas semillas + mismo entorno = mismo resultado, bit a bit. Lo que aprendimos en `../EyF` (ver `../EyF/competencia/REPRODUCIR.md` §0 y la regla 8 de `../EyF/CLAUDE.md`):
-   - Orden de filas fijo al cargar (`ORDER BY foto_mes, numero_de_cliente`). El orden por defecto de DuckDB cambia entre corridas, y cualquier sorteo por posición (sampling, folds) se rompe.
+1. **Reproducible y determinista.** Mismas semillas + mismo entorno = mismo resultado. Lecciones de `../EyF` (ver `../EyF/competencia/REPRODUCIR.md` §0 y la regla 8 de `../EyF/CLAUDE.md`):
+   - **Orden de filas fijo** al cargar (`ORDER BY foto_mes, numero_de_cliente`). El FE del equipo avisa que "no se garantiza un orden de filas"; sin ordenar, el OOB del RF, el sampling y los folds cambian entre corridas.
    - LightGBM con `deterministic=True` y `force_row_wise=True` (ver `PARAMS_BASE` en `../EyF/competencia/src/validacion.py`).
-   - La semilla se pasa a **todo** el azar (LightGBM, Optuna sampler, RF, particiones, sampling).
-   - Versiones fijadas (`requirements-lock.txt`) y un script corto que verifique el determinismo (modelo: `../EyF/competencia/verificar_determinismo.py`).
-   - Guardar modelos y predicciones con huella SHA-256 en un manifiesto versionado (modelo: `../EyF/competencia/src/modelos.py`).
-2. **Semillas por integrante, nunca escritas a mano en el código.** Como el repo es compartido, cada integrante usa las suyas: van en la configuración (por ejemplo `configs/semillas/<alias>.yaml`) como lista explícita. Las del alumno están en `../EyF/competencia/src/config.py` (`SEMILLAS`). Nunca generarlas al vuelo ni usar las de ejemplo de la cátedra.
-3. **Ceteris paribus.** Un experimento = un archivo de configuración que hereda del baseline y cambia **un solo eje**. El resto de las etapas queda idéntico.
-4. **El repo va a ser público.** Nunca commitear datos, modelos, credenciales de GCP (JSON de service account), tokens de GitHub ni el `.env`. Nada de rutas absolutas ni nombres de proyecto, bucket o usuario hardcodeados: todo eso va en configuración local o en variables de entorno.
-5. **Código simple y explicado.** El alumno rinde un examen oral o escrito, sin LLMs, donde le preguntan por cada línea y cada decisión. Nada de cajas negras ni abstracciones de más: funciones cortas, comentarios con el *porqué*, y cada decisión documentada.
-6. **Fidelidad al notebook.** La primera versión de los scripts tiene que reproducir el notebook (mismos datos, features, splits y métrica). Las mejoras van después, cada una como un cambio separado y documentado.
-7. **Integridad de los meses.** 201910 solo para la comparación final; 201911 y 201912 nunca. Que el código lo haga cumplir (falla si se configura algo prohibido), no solo la documentación.
+   - La semilla se pasa a **todo** el azar: LightGBM, el sampler de Optuna, RF y bootstrap, particiones.
+   - Versiones fijadas y un chequeo rápido de determinismo (modelo: `../EyF/competencia/verificar_determinismo.py`).
+   - Modelos y predicciones guardados con huella SHA-256 en un manifiesto versionado (modelo: `../EyF/competencia/src/modelos.py`).
+2. **Semillas en la configuración, nunca escritas en el código.** Las notebooks del equipo usan 1977, 1978, 2000, 2001, 2003 y 2007 para LGBM y 12 para el RF. Las del alumno están en `../EyF/competencia/src/config.py` (`SEMILLAS`). La materia exige semillas propias. Cuáles usar en el repo compartido es una decisión pendiente (§9).
+3. **Ceteris paribus:** un experimento es un archivo de configuración que cambia un solo eje respecto del baseline.
+4. **Integridad de meses:** la regla de §3, aplicada por el código (falla si se configura un mes prohibido).
+5. **Paridad entre entrenamiento y producción:** las features se calculan con **el mismo código** en los dos pipelines. Producción recibe un mes crudo y necesita la historia (lag 2 = dos meses antes). Las correcciones por mes del FE del equipo están definidas solo para 2019. Hay que decidir qué hacer en meses nuevos y dejarlo documentado.
+6. **Repo público:** nunca commitear datos, modelos, credenciales de GCP, tokens ni `.env`. Nada de rutas absolutas: el FE del equipo trae `/home/ds/buckets/b1/C2` como default, y eso pasa a configuración.
+7. **Código simple y explicado.** Hay examen individual sin LLMs sobre el código, y la consigna B evalúa que *todo el equipo* pueda operar el pipeline. Funciones cortas, comentarios con el porqué, sin abstracciones de más.
+8. **Fidelidad:** la primera versión en scripts reproduce el baseline y el FE del equipo (mismas columnas, mismos valores). Las mejoras van después, cada una en un cambio separado.
 
-## 7. Pipeline propuesto (confirmar contra la guía)
+## 7. Arquitectura propuesta (a validar contra las consignas y el equipo)
 
-Etapas como scripts independientes e **idempotentes**: cada una lee la salida de la anterior, escribe la suya, y si su salida ya existe (con la misma configuración) no la rehace. Así una VM que se cae, o una spot VM que se interrumpe, retoma donde quedó.
+**Fábrica de modelos** (Google Cloud, offline). Cada etapa es idempotente y reanudable, así una spot VM que se interrumpe retoma donde quedó:
 
 | # | Etapa | Entrada → salida |
 |---|---|---|
-| 0 | Entorno | VM con Python, dependencias fijadas, repo clonado |
-| 1 | Datos | dataset crudo (bucket) → parquet con `clase_ternaria`, recortado a los meses del baseline |
-| 2 | Features | parquet → parquet con lags/deltas (+ futuras "features extra") |
-| 3 | Optimización (BO) | train/valid → base Optuna (SQLite, en el bucket para poder reanudar) + mejores hiperparámetros |
-| 4 | Entrenamiento final | mejores hiperparámetros × N semillas → modelos + predicciones + manifiesto de huellas |
-| 5 | Evaluación | predicciones de 201910 → ganancia por semilla, curva de ganancia vs envíos, AUC |
-| 6 | Reporte | resultados → tabla comparativa contra el baseline (Δ pareado por semilla) |
+| 1 | Datos | crudo `.gz` → parquet por mes, recortado a 2019, con `clase_ternaria` reconstruida y verificada |
+| 2 | Features | parquet → features (portar `referencia/fe_duckdb/` y verificar igualdad contra `data/features/`) |
+| 3 | Features RF (opcional) | RF + perfiles, probabilidades u hojas, OOB en train (la entrega A) |
+| 4 | BO | base de Optuna en SQLite, que se puede reanudar → mejores hiperparámetros |
+| 5 | Entrenamiento final | HP × semillas → modelos + manifiesto de huellas |
+| 6 | Evaluación | curvas de ganancia en 201910, Δ pareado por semilla contra el baseline |
+| 7 | Catálogo | modelos + versión del FE + corte de envíos elegido **antes** de ver 201910 |
 
-Un solo punto de entrada, por ejemplo `python -m pipeline.main --config configs/exp/b000_baseline.yaml [--desde etapa]`.
+**Producción** (local o VM chica, ≤15 min): `python -m pipeline.produccion <yyyymm>`.
+1. Toma `input/<yyyymm>.csv`, lo valida (esquema y drift) y lo agrega a la historia.
+2. Calcula las features con el mismo código de la fábrica.
+3. Aplica ≥ 2 estrategias del catálogo, elige una y escribe `output/churn_<yyyymm>.csv`.
+4. Etiqueta los meses viejos cuya clase ya se puede deducir y actualiza el reporte.
+5. Marca el archivo como procesado.
 
-Google Cloud (propuesta, la guía de la cátedra o del alumno puede fijar otra cosa):
-- **Bucket de GCS** para el dataset y todas las salidas; la VM es descartable.
-- **Compute Engine**: una VM grande (en `../EyF`, LightGBM con ~1M filas × 850 columnas usaba ~30–90 min por modelo en una laptop). Evaluar spot VMs: más baratas, pero se interrumpen, y por eso las etapas tienen que ser reanudables.
-- Script de arranque/instalación versionado (`gcp/`), corrida en `tmux` o `nohup` con logs al bucket, y **apagado automático** de la VM al terminar o al fallar, para no gastar créditos.
-- Credenciales: la cuenta de servicio de la VM o `gcloud auth` del usuario. **Nunca** un JSON de clave dentro del repo.
-- Probar todo primero en local con un modo chico (`--muestra`: pocos clientes, 2–3 trials) antes de gastar horas de VM.
+**Google Cloud:** las slides y el FE sugieren el entorno estándar de la cátedra, con el bucket montado en `~/buckets/b1` (ver `../EyF/docs/DMEyF_2026.md`, Google Cloud). La VM es descartable y el bucket guarda datos y salidas. Usar apagado automático, `tmux` o `nohup` con logs, y un modo chico (`--muestra`) para probar en local antes de gastar créditos. Credenciales por cuenta de servicio o `gcloud auth`, nunca un JSON dentro del repo.
 
 ## 8. Lecciones de `../EyF` que aplican
 
-- Medir cuánto tarda **un** modelo antes de comprometerse a horas de cómputo: en la Primera Competencia las estimaciones de tiempo se erraron hasta por 2×.
-- Fijar las reglas de decisión antes de ver los resultados.
-- Registrar también lo que no funcionó (la cátedra lo valora).
-- Con varios meses disponibles, conviene validar en más de un mes (el compañero midió todo en un solo mes, 201910, y su conclusión quedó débil por eso). Esto es para los experimentos; el baseline se respeta tal cual.
+- Medir cuánto tarda **un** modelo antes de comprometer horas de VM (las estimaciones se erraron hasta por 2×). Para producción, medir el tiempo total del mes desde el principio.
+- Fijar las reglas de decisión antes de mirar el test. El corte de 4.000 envíos está escrito a mano en las notebooks, y el resumen del diseño dice que se elige por la máxima ganancia en agosto. Unificar con un corte que salga de agosto.
+- Con un solo mes de test, ±3M es ruido. Comparar distribuciones por semilla, y si se puede, más de una ventana.
+- Registrar también lo que no funcionó.
 
 ## 9. Preguntas abiertas para el alumno
 
-1. ¿Dónde está el notebook baseline y la guía? (van en `docs/baseline/` y `docs/guia/`)
-2. ¿Baseline 2019 (201903–06) o el "workflow-inicial" de 18 meses del libro?
-3. Proyecto de GCP, región, tipo de VM y presupuesto de créditos. ¿Cada integrante usa su propio proyecto?
-4. ¿De dónde se baja el dataset de la Última Competencia (URL o bucket de la cátedra) y cómo se llama el archivo?
-5. ¿Quiénes son los compañeros del repo y qué alias usa cada uno (para los archivos de semillas)?
-6. El compañero tiene un pipeline propio (`competencia_2`, ver los comandos al final de `../EyF/research/Baseline y features RF.html`). ¿Se reutiliza o se arranca de cero? Si se reutiliza, conseguir acceso a ese repo.
-7. ¿Remoto en GitHub? (crear el repo público y hacer push es una acción del alumno; no lo hagas sin que te lo pida)
+1. ¿El repo es para **las dos entregas** (A y B), o solo para A?
+2. ¿Dónde está **el notebook baseline del equipo** y las notebooks de perfiles (v2 y v2.1, `Comparacion_ganancias.ipynb`, `datos/procedencia.json`)? No vinieron. Van en `docs/baseline/`.
+3. ¿Hace falta `competencia_02_202006.csv` (el CSV con clase de la cátedra), o alcanza con reconstruir la clase desde el crudo?
+4. Falta `test_feature_engineering_duckdb.py`, que `FEATURE_ENGINEERING.md` menciona. ¿Existe?
+5. **Semillas:** ¿las del equipo (1977…) o semillas propias por integrante?
+6. La consigna B dice "la cátedra de los lunes", y el alumno es de la comisión jueves. ¿Aplica igual?
+7. Las slides `pipeline_competencia_2.html` proponen otro calendario: entrenar con 201901–201910, validar en 201911, testear en 201912 y predecir 202002. Choca con las notas (201911 solo tiene BAJA+1 y 201912 no tiene clase). ¿Cuál vale para el pipeline?
+8. GCP: proyecto, región, tipo de VM y créditos. ¿Cada integrante corre en su proyecto?
+9. ¿Fecha y usuarios para compartir el repo de GitHub? (Crear el remoto y hacer push lo decide el alumno.)
+10. El borrador de slides tiene los nombres del equipo y texto de relleno en "Sesgos". ¿Se versiona tal cual en un repo que va a ser público?
 
-## 10. Mapa de referencias en `../EyF`
+## 10. Referencias en `../EyF`
 
 | Archivo | Para qué |
 |---|---|
-| `../EyF/CLAUDE.md` | contexto completo de la materia, reglas de integridad y forma de trabajo |
-| `../EyF/docs/DMEyF_2026.md` | libro de la materia; cap. 8 = Experimentos Colaborativos (Grupos A/B, ceteris paribus, plantilla de slides) |
-| `../EyF/research/Baseline y features RF.html` | informe de un compañero: baseline b000/b001 y x001–x003 |
-| `../EyF/research/06_paper_facebook_ctr_2014.md` | lectura del paper de Facebook (copiada en `docs/referencias/`) |
-| `../EyF/competencia/REPRODUCIR.md` | cómo se logró la reproducibilidad determinista y qué falló antes |
-| `../EyF/competencia/preparar_datos.py` | descarga del dataset y construcción de `clase_ternaria` |
-| `../EyF/competencia/src/` | `ganancia.py`, `historia.py` (lags con orden fijo), `validacion.py` (`PARAMS_BASE`), `modelos.py` (guardado + huellas), `config.py` (semillas) |
-| `../EyF/competencia/verificar_determinismo.py` | modelo de chequeo rápido de determinismo |
-| `../EyF/competencia/experimentos/037*` | antecedente de RF como features (perdió) |
-| `../EyF/clases/z401_Fuego_contra_fuego.ipynb`, `z501_cluster_rf.py` | Random Forest de la cátedra |
+| `../EyF/CLAUDE.md` | contexto de la materia, reglas de integridad y forma de trabajo |
+| `../EyF/docs/DMEyF_2026.md` | libro de la materia; cap. 8 = Experimentos Colaborativos; secciones de Google Cloud |
+| `../EyF/research/Baseline y features RF.html` | informe de otro equipo: baseline b000/b001 y x001–x003 (el control que empata) |
+| `../EyF/competencia/REPRODUCIR.md` | cómo se logró el determinismo y qué falló antes |
+| `../EyF/competencia/preparar_datos.py` | reconstrucción de `clase_ternaria` con DuckDB |
+| `../EyF/competencia/src/` | `ganancia.py`, `historia.py` (lags con orden fijo), `validacion.py` (`PARAMS_BASE`), `modelos.py` (huellas), `config.py` (semillas) |
+| `../EyF/competencia/experimentos/037*` | antecedente de hojas de RF como features |
+| `../EyF/clases/z401_Fuego_contra_fuego.ipynb`, `z501_cluster_rf.py`, `z701_drifting.ipynb` | RF y drift (PSI) de la cátedra, útiles para el reporte |
 
-Podés copiar y adaptar código de `../EyF/competencia/src/`, pero este repo tiene que funcionar solo, desde un clon y sin `../EyF`.
+El código de `../EyF/competencia/src/` se puede copiar y adaptar, pero este repo tiene que funcionar solo, desde un clon y sin `../EyF`.
 
-## 11. Cómo saber que está terminado (primera entrega)
+## 11. Primeros pasos sugeridos
 
-- [ ] `docs/baseline/` y `docs/guia/` con los insumos originales.
-- [ ] Scripts que reproducen el notebook: con las mismas semillas que el notebook, se obtiene la misma métrica (o una diferencia explicada).
-- [ ] Dos corridas independientes dan las mismas huellas.
-- [ ] Modo chico (`--muestra`) que corre en local en minutos.
-- [ ] Corrida completa en GCP: VM levantada por script, datos y salidas en el bucket, reanudable y con apagado automático.
-- [ ] `README.md` con cómo correrlo (local y GCP) para los compañeros, y `REPRODUCIR.md` con la receta.
-- [ ] Nada sensible en git (`git log -p | grep -i -E "key|token|secret"` limpio).
+1. Resolver con el alumno las preguntas 1, 2, 5 y 7 de §9.
+2. Escribir `docs/arquitectura.md`: respuestas a las 5 preguntas de las slides y decisiones de meses, sin código.
+3. Etapas 1–2 de la fábrica: datos y features reproducibles, verificando igualdad contra `data/features/competencia_02_202006_fe.parquet`, ordenado por clave.
+4. Baseline en scripts: BO + semillas + ganancia en 201910, con números cerca de 288.567M a 4.000 envíos con las mismas semillas del equipo.
+5. Generar `input/202001.csv` … `input/202006.csv` desde el crudo y un esqueleto de producción que corra en ≤15 min.
 
 ## 12. Estado
 
 | Fecha | Qué |
 |---|---|
-| 2026-11-18 | Repo creado con este handoff, `CLAUDE.md`, `README.md`, `.gitignore` y la lectura del paper. Sin código. Faltan los insumos de §2. |
+| 2026-11-18 | Repo creado: handoff, `CLAUDE.md`, `README.md`, `.gitignore`, lectura del paper. |
+| 2026-11-18 | Se ordenó el material del alumno: consignas → `docs/catedra/`, diseño y slides del equipo → `docs/equipo/`, FE del equipo → `referencia/fe_duckdb/`, dataset y parquet → `data/`. Se borró una segunda copia byte a byte idéntica de los archivos de FE. Se verificó el contenido del crudo y del parquet (§3). Sin código todavía. |

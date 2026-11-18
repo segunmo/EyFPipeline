@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light">
+<title>Pipeline Competencia 2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;family=Roboto+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#FFFFFF; --bg-panel:#FFFFFF;
+    --ink:#0A0A0A; --ink-soft:#262626; --ink-faint:#484848;
+    --accent:#0B4C8C; --accent-ink:#082F58; --accent-soft:#DCEAF6;
+    --navy:#161C33; --navy-ink:#0A0E1C;
+    --amber:#8A4400; --amber-soft:#F5E1C4;
+    --teal:#0B6B4E; --teal-soft:#CFEFE0;
+    --line:#C7CCD4; --line-strong:#8D95A1;
+    --code-bg:#EEF0F3; --code-ink:#0A0A0A;
+    --gcp-c:#174EA6; --gcp-bg:#E8F0FE; --gcp-b:#4285F4;
+    --aws-c:#8A4B00; --aws-bg:#FFF3E0; --aws-b:#FF9900;
+    --azu-c:#0B5394; --azu-bg:#E5F1FB; --azu-b:#0078D4;
+    --oss-c:#0B6B4E; --oss-bg:#CFEFE0; --oss-b:#0B6B4E;
+    --mul-c:#4A3F73; --mul-bg:#EFEBF7; --mul-b:#8874B8;
+    --font-display:'Roboto','Segoe UI',Arial,sans-serif;
+    --font-body:'Roboto','Segoe UI',Arial,sans-serif;
+    --font-mono:'Roboto Mono','Consolas',monospace;
+  }
+  /* Tema oscuro: SOLO manual, vía el toggle. Nunca por preferencia del SO/navegador. */
+  :root[data-theme="dark"]{
+    --bg:#0E1116; --bg-panel:#171B22; --ink:#F0F0F0; --ink-soft:#C4C8CE; --ink-faint:#9AA0AA;
+    --accent:#6FA8D8; --accent-ink:#BFE0F5; --accent-soft:#1B2C3C;
+    --navy:#1A2033; --navy-ink:#0E1220;
+    --amber:#E7A855; --amber-soft:#392B18;
+    --teal:#5AD8AF; --teal-soft:#0F3527;
+    --line:#3A404C; --line-strong:#565F6E;
+    --code-bg:#12151C; --code-ink:#E8E8E8;
+    --gcp-c:#8AB4F8; --gcp-bg:#1B2C3C; --gcp-b:#4285F4;
+    --aws-c:#F2B366; --aws-bg:#3A2A12; --aws-b:#FF9900;
+    --azu-c:#7FC0F0; --azu-bg:#122A3C; --azu-b:#0078D4;
+    --oss-c:#5AD8AF; --oss-bg:#0F3527; --oss-b:#5AD8AF;
+    --mul-c:#C6B8F0; --mul-bg:#241C3A; --mul-b:#8874B8;
+  }
+
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;height:100%;background:var(--bg);}
+  body{font-family:var(--font-body);color:var(--ink);-webkit-font-smoothing:antialiased;}
+
+  .deck{position:relative;height:100vh;height:100dvh;width:100%;display:flex;flex-direction:column;background:var(--bg);}
+
+  .topbar{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;
+    padding:7px 22px;background:var(--navy);border-bottom:1px solid var(--navy-ink);font-family:var(--font-mono);
+    font-size:13px;line-height:1.2;color:#FFFFFF;gap:12px;min-height:0;}
+  .topbar .brand{display:flex;align-items:center;gap:7px;color:#FFFFFF;font-weight:700;}
+  .topbar .brand svg{flex:0 0 auto;width:16px;height:16px;}
+  .topbar .meta{display:flex;align-items:center;gap:12px;white-space:nowrap;}
+  .topbar .sec{color:#FFFFFF;}
+  .topbar button.icon-btn{background:none;border:1.5px solid rgba(255,255,255,.6);color:#FFFFFF;
+    border-radius:2px;width:24px;height:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:13px;}
+  .topbar button.icon-btn:hover{border-color:#FFFFFF;background:rgba(255,255,255,.15);}
+
+  .slides{flex:1 1 auto;position:relative;overflow:hidden;min-height:0;}
+  .slide{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;
+    padding:16px 46px;opacity:0;visibility:hidden;transform:translateY(10px);
+    transition:opacity .28s ease, transform .28s ease;overflow-y:auto;}
+  .slide.active{opacity:1;visibility:visible;transform:translateY(0);z-index:1;}
+  @media (prefers-reduced-motion: reduce){ .slide{transition:none;} }
+
+  .slide-inner{max-width:860px;width:100%;margin:0 auto;}
+  .slide-inner.wide{max-width:1060px;}
+
+  h1.h-cover{font-family:var(--font-display);font-weight:700;
+    font-size:clamp(2.1rem,4.4vw,3rem);line-height:1.12;letter-spacing:-.005em;margin:0 0 14px;color:var(--ink);}
+  h2.h-slide{font-family:var(--font-display);font-weight:700;
+    font-size:clamp(1.6rem,3vw,2.1rem);line-height:1.18;margin:0 0 16px;color:var(--ink);border-left:6px solid var(--accent);padding-left:16px;}
+  p.lede{font-size:clamp(1.1rem,1.6vw,1.3rem);line-height:1.48;color:var(--ink-soft);max-width:74ch;margin:0 0 12px;}
+  p.body-text{font-size:1.1rem;line-height:1.48;color:var(--ink);max-width:80ch;margin:0 0 10px;}
+
+  .meta-line{font-family:var(--font-mono);font-size:13px;color:var(--ink-faint);margin-top:12px;}
+  .ribbon{display:inline-flex;align-items:center;gap:8px;background:var(--accent-soft);color:var(--accent-ink);
+    font-family:var(--font-mono);font-size:13px;font-weight:600;padding:5px 12px;border-radius:2px;margin-bottom:12px;}
+
+  ul.list-plain{list-style:none;margin:0 0 10px;padding:0;}
+  ul.list-plain li{position:relative;padding-left:20px;margin-bottom:8px;font-size:1.06rem;line-height:1.42;color:var(--ink);}
+  ul.list-plain li::before{content:"";position:absolute;left:0;top:.55em;width:8px;height:8px;background:var(--accent);border-radius:1px;}
+  ul.list-plain.teal li::before{background:var(--teal);}
+
+  ol.list-steps{list-style:none;counter-reset:step;margin:0;padding:0;}
+  ol.list-steps li{counter-increment:step;position:relative;padding-left:42px;margin-bottom:12px;font-size:1.08rem;line-height:1.42;color:var(--ink);}
+  ol.list-steps li::before{content:counter(step);position:absolute;left:0;top:-3px;
+    width:29px;height:29px;border:2px solid var(--accent);color:var(--accent);border-radius:50%;
+    font-family:var(--font-mono);font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;}
+
+  .cards-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:12px 0;}
+  .cards-grid.cols-2{grid-template-columns:repeat(2,1fr);}
+  .cards-grid.cols-4{grid-template-columns:repeat(2,1fr);}
+  .card{border:1.5px solid var(--line-strong);border-top:4px solid var(--accent);border-radius:3px;padding:13px 16px;background:var(--bg-panel);}
+  .card .card-tag{font-family:var(--font-mono);font-size:12.5px;font-weight:600;color:var(--accent);margin-bottom:4px;}
+  .card .card-title{font-family:var(--font-display);font-weight:700;font-size:1.1rem;margin-bottom:5px;color:var(--ink);}
+  .card .card-desc{font-size:.97rem;line-height:1.38;color:var(--ink-soft);}
+
+  .pill-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;}
+  .pill{display:inline-flex;align-items:center;gap:5px;font-family:var(--font-mono);font-size:12.5px;font-weight:700;
+    padding:5px 10px;border-radius:3px;white-space:nowrap;border:1.5px solid transparent;line-height:1.3;}
+  .pill-gcp{background:var(--gcp-bg);color:var(--gcp-c);border-color:var(--gcp-b);}
+  .pill-aws{background:var(--aws-bg);color:var(--aws-c);border-color:var(--aws-b);}
+  .pill-azure{background:var(--azu-bg);color:var(--azu-c);border-color:var(--azu-b);}
+  .pill-oss{background:var(--oss-bg);color:var(--oss-c);border-color:var(--oss-b);}
+  .pill-multi{background:var(--mul-bg);color:var(--mul-c);border-color:var(--mul-b);}
+
+  .provider-card{border:1.5px solid var(--line-strong);border-top:5px solid var(--line-strong);border-radius:3px;padding:9px 13px;background:var(--bg-panel);}
+  .provider-card .brand-row{display:flex;align-items:center;gap:7px;margin-bottom:4px;}
+  .provider-card .brand-swatch{width:14px;height:14px;border-radius:3px;flex:0 0 auto;}
+  .provider-card .brand-name{font-family:var(--font-display);font-weight:700;font-size:.92rem;color:var(--ink);}
+  .provider-card .prow{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:.78rem;padding:2.5px 0;border-top:1px solid var(--line);}
+  .provider-card .prow:first-of-type{border-top:none;}
+  .provider-card .prow .k{color:var(--ink-faint);font-family:var(--font-mono);font-size:.66rem;white-space:nowrap;}
+  .provider-card .prow .v{color:var(--ink);font-weight:600;text-align:right;}
+
+  .callout{border-left:4px solid var(--accent);background:var(--accent-soft);padding:11px 16px;
+    border-radius:2px;font-size:1rem;line-height:1.42;color:var(--ink);margin:10px 0;}
+  .callout.good{border-left-color:var(--teal);background:var(--teal-soft);}
+  .callout b{font-weight:700;}
+
+  .footnote{margin-top:10px;font-family:var(--font-mono);font-size:12.5px;color:var(--ink-soft);line-height:1.45;}
+  .cite{color:var(--accent);font-weight:700;}
+  .pill-cite{font-size:9px;opacity:.65;margin-left:2px;}
+  .pending{border-left:4px solid var(--amber);background:var(--amber-soft);padding:9px 13px;font-size:.94rem;color:var(--ink-soft);margin-top:9px;border-radius:2px;}
+
+  .diagram-wrap{overflow-x:hidden;overflow-y:hidden;padding-bottom:6px;margin:10px 0 6px;}
+  .flow-diagram{width:100%;height:auto;max-height:48vh;display:block;}
+  .flow-diagram.tall{max-height:58vh;}
+  .box-neutral{fill:var(--bg-panel);stroke:var(--line-strong);stroke-width:2;}
+  .box-storage{fill:var(--accent-soft);stroke:var(--accent);stroke-width:2;}
+  .box-compute{fill:var(--amber-soft);stroke:var(--amber);stroke-width:2;}
+  .box-endpoint{fill:var(--teal-soft);stroke:var(--teal);stroke-width:2;}
+  .box-outer{fill:none;stroke:var(--line-strong);stroke-width:2.5;stroke-dasharray:7 6;}
+  .box-gate{fill:var(--amber-soft);stroke:var(--amber);stroke-width:2;}
+  .box-tag{font-family:var(--font-mono);font-size:13.5px;font-weight:600;fill:var(--ink-soft);}
+  .box-title{font-family:var(--font-display);font-weight:700;font-size:17px;fill:var(--ink);}
+  .box-sub{font-family:var(--font-mono);font-size:12.5px;fill:var(--ink-soft);}
+  .flow-line{stroke:var(--line-strong);stroke-width:2.5;}
+  .flow-line-manual{stroke:var(--amber);stroke-width:2.5;stroke-dasharray:8 6;}
+  .flow-label{font-family:var(--font-mono);font-size:14px;font-weight:600;fill:var(--ink);}
+  .flow-label-manual{font-family:var(--font-mono);font-size:13px;font-weight:700;fill:var(--amber);}
+  .arrow-fill{fill:var(--line-strong);}
+  .arrow-fill-manual{fill:var(--amber);}
+  .diagram-legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:6px;}
+  .diagram-legend span{display:inline-flex;align-items:center;gap:7px;font-family:var(--font-mono);font-size:13px;color:var(--ink-soft);}
+  .diagram-legend i{width:11px;height:11px;border-radius:2px;display:inline-block;}
+  .diagram-title{font-family:var(--font-display);font-weight:700;font-size:16px;fill:var(--ink);}
+
+  .two-col{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:12px 0;}
+  .col-box{border:1.5px solid var(--line-strong);border-top:4px solid var(--accent);border-radius:3px;padding:13px 16px;background:var(--bg-panel);}
+  .col-box.good{border-top-color:var(--teal);}
+  .col-box.muted{border-style:dashed;border-top-style:solid;}
+  .col-box h3{font-family:var(--font-display);font-weight:700;font-size:1.06rem;margin:0 0 8px;color:var(--ink);}
+
+  .new-badge{display:inline-block;font-family:var(--font-mono);font-size:11.5px;font-weight:700;color:#fff;background:var(--teal);padding:2px 7px;border-radius:3px;margin-left:6px;vertical-align:middle;}
+  .asterisk-tag{color:var(--amber);font-weight:700;}
+
+  .sources-list{list-style:none;margin:0;padding:0;column-count:2;column-gap:26px;}
+  .sources-list li{display:flex;gap:8px;padding:3.5px 0;border-bottom:1px solid var(--line);font-size:.66rem;line-height:1.25;break-inside:avoid;-webkit-column-break-inside:avoid;}
+  .sources-list li:last-child{border-bottom:none;}
+  .sources-list .num{flex:0 0 auto;width:20px;font-family:var(--font-mono);color:var(--accent);font-weight:700;}
+  .sources-list .src-body{flex:1;}
+  .sources-list .src-title{color:var(--ink);font-weight:600;}
+  .sources-list a{color:var(--accent-ink);word-break:break-all;font-size:.6rem;}
+  .sources-list .src-note{color:var(--ink-faint);font-size:.58rem;margin-top:1px;}
+
+  .navbar{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;
+    padding:7px 22px;background:var(--navy);border-top:1px solid var(--navy-ink);min-height:0;}
+  .dots{display:flex;gap:6px;flex-wrap:wrap;max-width:46vw;}
+  .dot{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.4);border:none;padding:0;cursor:pointer;}
+  .dot.active{background:#FFFFFF;width:16px;border-radius:2px;}
+  .nav-btn{font-family:var(--font-mono);font-size:13.5px;font-weight:600;padding:5px 11px;border:1.5px solid rgba(255,255,255,.6);
+    background:transparent;color:#FFFFFF;border-radius:2px;cursor:pointer;line-height:1.4;}
+  .nav-btn:hover:not(:disabled){border-color:#FFFFFF;background:rgba(255,255,255,.15);}
+  .nav-btn:disabled{opacity:.35;cursor:default;}
+  .nav-group{display:flex;gap:6px;}
+
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+
+  @media (max-width:820px){
+    .cards-grid, .cards-grid.cols-2, .cards-grid.cols-4{grid-template-columns:1fr;}
+    .two-col{grid-template-columns:1fr;}
+    .dots{max-width:36vw;}
+  }
+
+  /* --- agregados para este deck --- */
+  code{font-family:var(--font-mono);font-size:.9em;background:var(--code-bg);color:var(--code-ink);padding:1px 5px;border-radius:2px;}
+  pre.code{background:var(--code-bg);color:var(--code-ink);font-family:var(--font-mono);font-size:13px;line-height:1.5;padding:10px 14px;border-radius:3px;margin:8px 0;overflow-x:auto;}
+  pre.code code{background:none;padding:0;}
+
+  .big-two{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:14px 0;}
+  .big-card{border:1.5px solid var(--line-strong);border-top:6px solid var(--amber);border-radius:3px;padding:18px 20px;background:var(--bg-panel);}
+  .big-card.pred{border-top-color:var(--teal);}
+  .big-card .card-tag{font-family:var(--font-mono);font-size:13px;font-weight:600;color:var(--ink-faint);margin-bottom:6px;}
+  .big-card .motto{font-family:var(--font-display);font-weight:700;font-size:clamp(1.5rem,2.6vw,2rem);line-height:1.15;margin:0 0 12px;color:var(--amber);}
+  .big-card.pred .motto{color:var(--teal);}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-size:1rem;line-height:1.35;}
+  .kv .k{font-family:var(--font-mono);font-size:12.5px;color:var(--ink-faint);padding-top:2px;}
+
+  /* línea de tiempo de meses: se arma desde data-spec con JS */
+  .tl-wrap{overflow-x:auto;margin:10px 0 4px;}
+  .tl{display:grid;grid-template-columns:150px repeat(15,minmax(38px,1fr));gap:3px;align-items:center;min-width:760px;}
+  .tl .lab{font-family:var(--font-mono);font-size:12.5px;font-weight:600;color:var(--ink-soft);text-align:right;padding-right:10px;line-height:1.2;}
+  .tl .hd{font-family:var(--font-mono);font-size:10.5px;color:var(--ink-faint);text-align:center;}
+  .tl .hd.y{color:var(--ink);font-weight:700;}
+  .tl .m{height:26px;border-radius:2px;background:transparent;border:1px dashed var(--line);}
+  .tl .m.tr{background:var(--accent);border:none;}
+  .tl .m.va{background:var(--amber);border:none;}
+  .tl .m.te{background:var(--teal);border:none;}
+  .tl .m.hi{background:var(--accent-soft);border:1px solid var(--accent);}
+  .tl .m.pr{background:var(--ink);border:none;}
+  .tl .m.nl{background:repeating-linear-gradient(45deg,var(--code-bg),var(--code-bg) 4px,var(--line) 4px,var(--line) 8px);border:none;}
+  .tl .row-gap{grid-column:1/-1;height:6px;}
+
+  table.tbl{width:100%;border-collapse:collapse;font-size:.98rem;margin:8px 0;}
+  table.tbl th{font-family:var(--font-mono);font-size:12.5px;font-weight:600;color:var(--ink-faint);text-align:left;border-bottom:2px solid var(--line-strong);padding:6px 8px;}
+  table.tbl td{border-bottom:1px solid var(--line);padding:7px 8px;vertical-align:top;line-height:1.35;}
+  table.tbl td.mono{font-family:var(--font-mono);font-size:.88rem;}
+  table.tbl tr.star td{background:var(--teal-soft);}
+  .tag-off{font-family:var(--font-mono);font-size:11.5px;font-weight:700;color:var(--bg);background:var(--teal);padding:2px 7px;border-radius:3px;}
+  .tag-ch{font-family:var(--font-mono);font-size:11.5px;font-weight:700;color:var(--ink-soft);border:1.5px solid var(--line-strong);padding:1px 6px;border-radius:3px;}
+
+  ul.checks{list-style:none;margin:0;padding:0;}
+  ul.checks li{position:relative;padding-left:26px;margin-bottom:7px;font-size:1rem;line-height:1.38;}
+  ul.checks li::before{content:"";position:absolute;left:0;top:.2em;width:14px;height:14px;border:2px solid var(--accent);border-radius:2px;}
+  .col-box.amber{border-top-color:var(--amber);}
+
+  .formula{font-family:var(--font-mono);font-size:clamp(1rem,1.6vw,1.2rem);font-weight:600;background:var(--code-bg);color:var(--code-ink);
+    padding:12px 16px;border-radius:3px;margin:10px 0;text-align:center;line-height:1.5;}
+  .formula .x{color:var(--amber);margin:0 6px;}
+
+  .chart-axis{font-family:var(--font-mono);font-size:12px;fill:var(--ink-faint);}
+  .chart-grid{stroke:var(--line);stroke-width:1;}
+  .s1{stroke:var(--accent);} .s2{stroke:var(--amber);} .s3{stroke:var(--teal);}
+  .series{fill:none;stroke-width:3;stroke-linejoin:round;stroke-linecap:round;}
+  .dot1{fill:var(--accent);} .dot2{fill:var(--amber);} .dot3{fill:var(--teal);}
+  .pending-zone{fill:var(--code-bg);}
+  .tile{fill:var(--bg-panel);stroke:var(--line-strong);stroke-width:1.5;}
+  .tile-k{font-family:var(--font-mono);font-size:12px;fill:var(--ink-faint);}
+  .tile-v{font-family:var(--font-display);font-weight:700;font-size:22px;fill:var(--ink);}
+  .tile-v.warn{fill:var(--amber);}
+  .mock-stamp{font-family:var(--font-mono);font-size:12px;font-weight:700;fill:var(--amber);}
+
+  @media (max-width:820px){ .big-two{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<div class="deck" id="deck">
+
+  <header class="topbar">
+    <div class="brand">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="5" cy="12" r="2.6" stroke="currentColor" stroke-width="1.8"/>
+        <circle cx="19" cy="6" r="2.6" stroke="currentColor" stroke-width="1.8"/>
+        <circle cx="19" cy="18" r="2.6" stroke="currentColor" stroke-width="1.8"/>
+        <path d="M7.5 11 L16.5 7 M7.5 13 L16.5 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+      <span>DMEyF · Pipeline C2</span>
+    </div>
+    <div class="meta">
+      <span class="sec" id="sec-label">Portada</span>
+      <span id="slide-count">1 / 13</span>
+      <button class="icon-btn" id="themeBtn" aria-label="Cambiar tema claro/oscuro" title="Tema claro/oscuro">☀</button>
+      <button class="icon-btn" id="fsBtn" aria-label="Pantalla completa" title="Pantalla completa">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="slides" id="slides">
+
+    <!-- 1 — PORTADA -->
+    <section class="slide" data-section="Portada">
+      <div class="slide-inner">
+        <div class="ribbon">Data Mining en Economía y Finanzas</div>
+        <h1 class="h-cover">El pipeline de la Competencia 2</h1>
+        <p class="lede">Un <b>pipeline de entrenamiento</b> que funciona como una fábrica de modelos, offline, y un <b>pipeline de producción</b> que usa esos modelos inteligentemente cada vez que llega un mes nuevo.</p>
+        <div class="meta-line">Churn BAJA+2 · dataset 201901–202108 · LightGBM</div>
+      </div>
+    </section>
+
+    <!-- 2 — EN UNA FRASE -->
+    <section class="slide" data-section="La idea">
+      <div class="slide-inner wide">
+        <h2 class="h-slide">Dos pipelines, dos trabajos distintos</h2>
+        <div class="big-two">
+          <div class="big-card">
+            <div class="card-tag">Pipeline de entrenamiento</div>
+            <div class="motto">Fábrica de modelos</div>
+            <div class="kv">
+              <span class="k">cuándo</span><span>Offline, cuando decidimos reentrenar</span>
+              <span class="k">duración</span><span>Horas o días: no importa, lo importante es que termine</span>
+              <span class="k">entrada</span><span>Todo el histórico etiquetado</span>
+              <span class="k">salida</span><span><b>Modelos entrenados + su script de feature engineering</b></span>
+            </div>
+          </div>
+          <div class="big-card pred">
+            <div class="card-tag">Pipeline de producción</div>
+            <div class="motto">Usa modelos inteligentemente</div>
+            <div class="kv">
+              <span class="k">cuándo</span><span>Batch, cada vez que llega un <code>foto_mes</code> nuevo</span>
+              <span class="k">duración</span><span><b>≤ 15 minutos en una laptop</b></span>
+              <span class="k">entrada</span><span>CSV crudo del mes + histórico guardado</span>
+              <span class="k">salida</span><span>Scores, N estrategias, métricas para el dashboard</span>
+            </div>
+          </div>
+        </div>
+        <div class="callout"><b>La regla:</b> entrenamiento puede ser lento y caro; producción tiene que ser rápida, repetible y no sorprender. Todo lo pesado se hace en entrenamiento.</div>
+      </div>
+    </section>
+
+    <!-- 3 — DE C1 A C2 -->
+    <section class="slide" data-section="La idea">
+      <div class="slide-inner wide">
+        <h2 class="h-slide">De la Competencia 1 a la Competencia 2</h2>
+        <div class="two-col">
+          <div class="col-box muted">
+            <h3>Competencia 1: todo en un paso</h3>
+            <pre class="code"><code>FE → BO → entreno → predigo → entrego</code></pre>
+            <ul class="list-plain">
+              <li>Un solo script, de punta a punta</li>
+              <li>El mes a predecir ya estaba dentro del dataset</li>
+              <li>Si querías otra predicción, corrías todo de nuevo</li>
+            </ul>
+          </div>
+          <div class="col-box good">
+            <h3>Competencia 2: dos pipelines separados</h3>
+            <pre class="code"><code>[entrenamiento] FE → BO → evalúo → reentreno → modelos
+                                                  ↓
+[producción]    CSV nuevo → FE → aplico modelos → salidas</code></pre>
+            <ul class="list-plain teal">
+              <li>El mes nuevo <b>llega de afuera</b>, en crudo</li>
+              <li>Producción no optimiza: <b>carga</b> modelos ya hechos (a lo sumo los recalibra)</li>
+              <li>Se puede correr una vez por mes, sin tocar el de entrenamiento</li>
+            </ul>
+          </div>
+        </div>
+        <p class="footnote">Mismo algoritmo (LightGBM), mismas ideas de FE y BO que ya conocen. Lo que cambia es <b>cómo se organiza el trabajo</b>.</p>
+      </div>
+    </section>
+
+    <!-- 4 — LÍNEA DE TIEMPO -->
+    <section class="slide" data-section="Datasets">
+      <div class="slide-inner wide">
+        <h2 class="h-slide">Qué mes se usa para qué</h2>
+        <div class="tl-wrap">
+          <div class="tl" data-rows="BO + evaluación|tr*10 va te nl;Reentreno final|tr*12 nl;Producción|hi*13 pr;·|;Mes siguiente|tr*13 nl pr">
+          </div>
+        </div>
+        <div class="diagram-legend">
+          <span><i style="background:var(--accent);"></i>Entrena (201901–201910)</span>
+          <span><i style="background:var(--amber);"></i>Valida la BO (201911)</span>
+          <span><i style="background:var(--teal);"></i>Test: rankea estrategias (201912)</span>
+          <span><i style="background:repeating-linear-gradient(45deg,var(--code-bg),var(--code-bg) 3px,var(--line) 3px,var(--line) 6px);"></i>Sin BAJA+2 todavía</span>
+          <span><i style="background:var(--accent-soft);border:1px solid var(--accent);"></i>Solo historia para FE</span>
+          <span><i style="background:var(--ink);"></i>Mes a predecir</span>
+        </div>
+        <ul class="list-plain" style="margin-top:14px;">
+          <li><b>Entrenamiento</b> elige hiperparámetros con validación en 201911, compara estrategias en 201912 (un mes que la BO nunca vio) y recién ahí <b>reentrena con 201901–201912</b>.</li>
+          <li><b>Producción</b> recibe 202002 en crudo. Usa toda la historia para calcular lags y tendencias, pero predice solo 202002.</li>
+          <li><b>Forma de trabajo:</b> cuando llega el mes siguiente, todo se corre un casillero. Producción corre todos los meses; entrenamiento, solo cuando decidimos reentrenar.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 5 — VISTA GENERAL -->
+    <section class="slide" data-section="Vista general">
+      <div class="slide-inner wide">
+        <h2 class="h-slide">El mapa completo</h2>
+        <div class="diagram-wrap">
+          <svg class="flow-diagram tall" viewBox="0 0 1300 420" role="img" aria-label="A la izquierda, el storage con el histórico crudo y los datos externos. Arriba, el pipeline de entrenamiento con cinco fases: validar y drift, feature engineering, sampling y BO, evaluación y reentreno; termina en el catálogo de modelos. Abajo, el pipeline de producción: entra un CSV crudo del mes nuevo, se agrega al histórico, se valida y corrige drift, se hace FE con el script del modelo, se aplican N estrategias que vienen del catálogo, y se generan las salidas.">
+            <defs>
+              <marker id="ah-v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="arrow-fill"/></marker>
+            </defs>
+
+            <!-- storage -->
+            <rect x="20" y="120" width="200" height="130" rx="6" class="box-storage"/>
+            <text x="120" y="150" text-anchor="middle" class="box-tag">Storage</text>
+            <text x="120" y="178" text-anchor="middle" class="box-title" font-size="16">Histórico crudo</text>
+            <text x="120" y="200" text-anchor="middle" class="box-sub">201901 → último mes</text>
+            <text x="120" y="222" text-anchor="middle" class="box-sub">+ datos externos (IPC)</text>
+
+            <!-- CSV nuevo -->
+            <rect x="20" y="300" width="200" height="90" rx="6" class="box-neutral"/>
+            <text x="120" y="328" text-anchor="middle" class="box-tag">Llega de afuera</text>
+            <text x="120" y="354" text-anchor="middle" class="box-title" font-size="15">CSV crudo</text>
+            <text x="120" y="374" text-anchor="middle" class="box-sub">foto_mes nuevo</text>
+
+            <!-- lane entrenamiento -->
+            <rect x="255" y="15" width="775" height="180" rx="10" class="box-outer"/>
+            <text x="275" y="42" class="diagram-title">Entrenamiento</text>
+            <text x="1010" y="42" text-anchor="end" class="box-sub">offline · horas</text>
+            <g>
+              <rect x="275" y="70" width="135" height="95" rx="4" class="box-compute"/>
+              <text x="342" y="108" text-anchor="middle" class="box-title" font-size="14.5">Validar +</text>
+              <text x="342" y="128" text-anchor="middle" class="box-title" font-size="14.5">drift</text>
+              <rect x="425" y="70" width="135" height="95" rx="4" class="box-compute"/>
+              <text x="492" y="118" text-anchor="middle" class="box-title" font-size="14.5">FE</text>
+              <rect x="575" y="70" width="135" height="95" rx="4" class="box-compute"/>
+              <text x="642" y="108" text-anchor="middle" class="box-title" font-size="14.5">Sampling</text>
+              <text x="642" y="128" text-anchor="middle" class="box-title" font-size="14.5">+ BO</text>
+              <rect x="725" y="70" width="135" height="95" rx="4" class="box-compute"/>
+              <text x="792" y="118" text-anchor="middle" class="box-title" font-size="14.5">Evaluación</text>
+              <rect x="875" y="70" width="135" height="95" rx="4" class="box-compute"/>
+              <text x="942" y="118" text-anchor="middle" class="box-title" font-size="14.5">Reentreno</text>
+              <line x1="410" y1="117" x2="425" y2="117" class="flow-line" marker-end="url(#ah-v)"/>
+              <line x1="560" y1="117" x2="575" y2="117" class="flow-line" marker-end="url(#ah-v)"/>
+              <line x1="710" y1="117" x2="725" y2="117" class="flow-line" marker-end="url(#ah-v)"/>
+              <line x1="860" y1="117" x2="875" y2="117" class="flow-line" marker-end="url(#ah-v)"/>
+            </g>
+
+            <!-- catálogo -->
+            <rect x="1065" y="62" width="215" height="110" rx="6" class="box-storage"/>
+            <text x="1172" y="92" text-anchor="middle" class="box-tag">Entregable</text>
+            <text x="1172" y="120" text-anchor="middle" class="box-title" font-size="15.5">Catálogo de modelos</text>
+            <text x="1172" y="144" text-anchor="middle" class="box-sub">modelo + script de FE</text>
+            <line x1="1010" y1="117" x2="1065" y2="117" class="flow-line" marker-end="url(#ah-v)"/>
+
+            <!-- lane producción -->
+            <rect x="255" y="225" width="775" height="180" rx="10" class="box-outer"/>
+            <text x="275" y="252" class="diagram-title">Producción</text>
+            <text x="1010" y="252" text-anchor="end" class="box-sub">batch · ≤ 15 min</text>
+            <g>
+              <rect x="275" y="280" width="135" height="95" rx="4" class="box-endpoint"/>
+              <text x="342" y="328" text-anchor="middle" class="box-title" font-size="14.5">Append</text>
+              <rect x="425" y="280" width="135" height="95" rx="4" class="box-endpoint"/>
+              <text x="492" y="318" text-anchor="middle" class="box-title" font-size="14.5">Validar +</text>
+              <text x="492" y="338" text-anchor="middle" class="box-title" font-size="14.5">drift</text>
+              <rect x="575" y="280" width="135" height="95" rx="4" class="box-endpoint"/>
+              <text x="642" y="318" text-anchor="middle" class="box-title" font-size="14.5">FE</text>
+              <text x="642" y="340" text-anchor="middle" class="box-sub" font-size="11">script del modelo</text>
+              <rect x="725" y="280" width="135" height="95" rx="4" class="box-endpoint"/>
+              <text x="792" y="318" text-anchor="middle" class="box-title" font-size="14.5">Aplicar N</text>
+              <text x="792" y="338" text-anchor="middle" class="box-title" font-size="14.5">estrategias</text>
+              <rect x="875" y="280" width="135" height="95" rx="4" class="box-endpoint"/>
+              <text x="942" y="328" text-anchor="middle" class="box-title" font-size="14.5">Salidas</text>
+              <line x1="410" y1="327" x2="425" y2="327" class="flow-line" marker-end="url(#ah-v)"/>
+              <line x1="560" y1="327" x2="575" y2="327" class="flow-line" marker-end="url(#ah-v)"/>
+              <line x1="710" y1="327" x2="725" y2="327" class="flow-line" marker-end="url(#ah-v)"/>
+              <line x1="860" y1="327" x2="875" y2="327" class="flow-line" marker-end="url(#ah-v)"/>
+            </g>
+
+            <!-- salidas -->
+            <rect x="1065" y="262" width="215" height="130" rx="6" class="box-neutral"/>
+            <text x="1172" y="292" text-anchor="middle" class="box-tag">Para afuera</text>
+            <text x="1172" y="318" text-anchor="middle" class="box-sub">(numero_de_cliente, score)</text>
+            <text x="1172" y="340" text-anchor="middle" class="box-sub">N estrategias</text>
+            <text x="1172" y="362" text-anchor="middle" class="box-sub">métricas → dashboard</text>
+            <line x1="1010" y1="327" x2="1065" y2="327" class="flow-line" marker-end="url(#ah-v)"/>
+
+            <!-- conexiones -->
+            <path d="M 220 160 L 245 160 L 245 117 L 275 117" fill="none" class="flow-line" marker-end="url(#ah-v)"/>
+            <line x1="220" y1="345" x2="275" y2="345" class="flow-line" marker-end="url(#ah-v)"/>
+            <path d="M 275 305 L 238 305 L 238 250 L 222 250" fill="none" class="flow-line" marker-end="url(#ah-v)"/>
+            <path d="M 1172 172 L 1172 210 L 792 210 L 792 280" fill="none" class="flow-line" marker-end="url(#ah-v)"/>
+            <text x="1182" y="196" class="flow-label" font-size="12">carga modelos</text>
+          </svg>
+        </div>
+        <div class="diagram-legend">
+          <span><i style="background:var(--accent);"></i>Datos guardados</span>
+          <span><i style="background:var(--amber);"></i>Entrenamiento (offline)</span>
+          <span><i style="background:var(--teal);"></i>Producción (batch)</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6 — PREGUNTAS: RESUMEN -->
+    <section class="slide" data-section="Preguntas">
+      <div class="slide-inner wide">
+        <h2 class="h-slide">Ahora, a pensar</h2>
+        <p class="body-text">El mapa dice <b>qué</b> pasa. Lo que sigue es <b>cómo</b> lo resuelven ustedes. Cinco preguntas:</p>
+        <div class="cards-grid">
+          <div class="card"><div class="card-tag">1 · Historia</div><div class="card-title">¿Dónde dejo la historia? ¿Cómo se guarda?</div></div>
+          <div class="card"><div class="card-tag">2 · Features</div><div class="card-title">¿Cómo construyo las features? ¿Cómo las calculo?</div></div>
+          <div class="card"><div class="card-tag">3 · Entrenamiento</div><div class="card-title">¿Qué puedo hacer en el entrenamiento y la optimización?</div></div>
+          <div class="card" style="border-top-color:var(--teal);"><div class="card-tag" style="color:var(--teal);">4 · Producción</div><div class="card-title">¿Qué puedo hacer con el modelo en producción?</div></div>
+          <div class="card" style="border-top-color:var(--amber);"><div class="card-tag" style="color:var(--amber);">5 · Reporte</div><div class="card-title">¿Qué necesito para el reporte? ¿Qué quiero visualizar?</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7 — PREGUNTA 1: HISTORIA -->
+    <section class="slide" data-section="Preguntas">
+      <div class="slide-inner">
+        <div class="ribbon">Pregunta 1 de 5 · Historia</div>
+        <h2 class="h-slide">¿Dónde dejo la historia? ¿Cómo se guarda?</h2>
+        <ul class="list-plain">
+          <li>¿Guardo el crudo, los datos ya limpios o las features calculadas?</li>
+          <li>¿Un archivo por mes, o un único dataset que crece?</li>
+          <li>¿Qué pasa si un mes llega corregido, o con columnas nuevas?</li>
+          <li>¿Cuánto tarda en leerse todo? ¿Entra en la memoria de una laptop?</li>
+          <li>¿Dónde quedan los datos externos, como el IPC?</li>
+        </ul>
+        <div class="callout">Producción tiene 15 minutos y necesita el pasado. <b>¿Qué te conviene tener ya listo cuando llega el mes nuevo?</b></div>
+      </div>
+    </section>
+
+    <!-- 8 — PREGUNTA 2: FEATURES -->
+    <section class="slide" data-section="Preguntas">
+      <div class="slide-inner">
+        <div class="ribbon">Pregunta 2 de 5 · Features</div>
+        <h2 class="h-slide">¿Cómo construyo las features? ¿Cómo las calculo?</h2>
+        <ul class="list-plain">
+          <li>¿Qué features necesitan meses anteriores? ¿Cuántos meses?</li>
+          <li>¿Cómo me aseguro de que entrenamiento y producción calculen <b>exactamente</b> lo mismo?</li>
+          <li>¿Recalculo todo el histórico cada mes, o solo el mes nuevo?</li>
+          <li>¿Qué hago con el drift de las variables en pesos?</li>
+          <li>¿Qué pasa con un cliente nuevo, que todavía no tiene historia?</li>
+        </ul>
+        <div class="callout">Si una feature se calcula distinto en producción, el modelo no avisa. <b>¿Quién se entera, y cuándo?</b></div>
+      </div>
+    </section>
+
+    <!-- 9 — PREGUNTA 3: ENTRENAMIENTO -->
+    <section class="slide" data-section="Preguntas">
+      <div class="slide-inner">
+        <div class="ribbon">Pregunta 3 de 5 · Entrenamiento</div>
+        <h2 class="h-slide">¿Qué puedo hacer en el entrenamiento y la optimización?</h2>
+        <ul class="list-plain">
+          <li>¿Con qué meses entreno, con cuáles valido y con cuáles testeo?</li>
+          <li>¿Uso todos los datos o una muestra? ¿Todas las features?</li>
+          <li>¿Qué optimizo, y contra qué métrica?</li>
+          <li>¿Un modelo, muchas semillas, varios modelos distintos?</li>
+          <li>¿Qué pasa si la corrida se corta a la mitad?</li>
+          <li>¿Qué tiene que salir de acá para que producción lo pueda usar?</li>
+        </ul>
+        <div class="callout">Acá el tiempo sobra. <b>¿Qué decisiones conviene tomar acá, y no en producción?</b></div>
+      </div>
+    </section>
+
+    <!-- 10 — PREGUNTA 4: PRODUCCIÓN -->
+    <section class="slide" data-section="Preguntas">
+      <div class="slide-inner wide">
+        <div class="ribbon">Pregunta 4 de 5 · Producción</div>
+        <h2 class="h-slide">¿Qué puedo hacer con el modelo al momento de producción?</h2>
+        <div class="two-col">
+          <div class="col-box good">
+            <h3>¿Qué puedo tocar? ¿Qué no?</h3>
+            <ul class="list-plain teal">
+              <li>¿Puedo cambiar el punto de corte? ¿La cantidad de envíos?</li>
+              <li>¿Puedo combinar varios modelos? ¿Cómo?</li>
+              <li>¿Puedo reentrenar con el mes que acaba de tener clase?</li>
+              <li>¿Puedo cambiar hiperparámetros? ¿Features?</li>
+            </ul>
+          </div>
+          <div class="col-box amber">
+            <h3>¿Qué es costoso? ¿Qué no?</h3>
+            <ul class="list-plain">
+              <li>¿Qué cuesta segundos, y qué cuesta horas?</li>
+              <li>¿Qué entra en 15 minutos en una laptop?</li>
+              <li>¿Qué cambios me obligan a volver al pipeline de entrenamiento?</li>
+              <li>¿Cómo comparo varias estrategias a la vez?</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 11 — PREGUNTA 5: REPORTE -->
+    <section class="slide" data-section="Preguntas">
+      <div class="slide-inner">
+        <div class="ribbon">Pregunta 5 de 5 · Reporte</div>
+        <h2 class="h-slide">¿Qué necesito para el reporte? ¿Qué quiero visualizar?</h2>
+        <ul class="list-plain">
+          <li>¿Qué métricas puedo calcular hoy, sin la clase del mes?</li>
+          <li>¿Cuáles recién dentro de dos meses? ¿Dónde las guardo mientras tanto?</li>
+          <li>¿Ganancia, AUC, lift…? ¿Para cada estrategia?</li>
+          <li>¿Cómo me doy cuenta de que los datos cambiaron?</li>
+          <li>¿Qué tiene que ver alguien que mira el dashboard para decidir si reentrenar?</li>
+        </ul>
+        <div class="callout">Hoy corrés un mes. <b>¿Cómo se ve este reporte cuando ya corriste seis?</b></div>
+      </div>
+    </section>
+
+    <!-- 12 — MEME -->
+    <section class="slide" data-section="Cierre">
+      <div class="slide-inner" style="text-align:center;">
+        <img src="data:image/jpeg;base64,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" alt="Un perro golden retriever con las patas sobre papeles y una laptop, con el texto: I have no idea what I'm doing" style="width:min(440px,100%);max-height:62vh;height:auto;object-fit:contain;border-radius:3px;border:1.5px solid var(--line-strong);">
+      </div>
+    </section>
+
+    <!-- 13 — CIERRE: DIVIDIDOS -->
+    <section class="slide" data-section="Cierre">
+      <div class="slide-inner">
+        <blockquote style="margin:0;border-left:6px solid var(--amber);padding:8px 0 8px 26px;">
+          <p style="font-family:var(--font-display);font-weight:700;font-size:clamp(2rem,4.6vw,3.2rem);line-height:1.2;margin:0 0 18px;color:var(--ink);">No temas, va a estar bien<br>traza el camino tu pincel…</p>
+          <footer class="meta-line" style="font-size:15px;">♪ Divididos</footer>
+        </blockquote>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="navbar">
+    <div class="nav-group">
+      <button class="nav-btn" id="prevBtn">← Anterior</button>
+    </div>
+    <div class="dots" id="dots"></div>
+    <div class="nav-group">
+      <button class="nav-btn" id="nextBtn">Siguiente →</button>
+    </div>
+  </footer>
+
+</div>
+
+<script>
+// Línea de tiempo 201901–202003: cada .tl[data-rows] = "Etiqueta|clase*n clase ...;..."
+(function(){
+  var meses = [];
+  for (var i = 0; i < 15; i++){ var y = 2019 + Math.floor(i / 12), m = i % 12 + 1; meses.push(y + (m < 10 ? '0' : '') + m); }
+  document.querySelectorAll('.tl[data-rows]').forEach(function(tl){
+    var html = '<div></div>' + meses.map(function(m){ return '<div class="hd' + (m.slice(4) === '01' ? ' y' : '') + '">' + m + '</div>'; }).join('');
+    tl.getAttribute('data-rows').split(';').forEach(function(row){
+      var parts = row.split('|');
+      if (!parts[1]){ html += '<div class="row-gap"></div>'; return; }
+      var cells = [];
+      parts[1].trim().split(/\s+/).forEach(function(tok){
+        var t = tok.split('*'), n = +(t[1] || 1);
+        for (var k = 0; k < n; k++) cells.push(t[0]);
+      });
+      while (cells.length < 15) cells.push('');
+      html += '<div class="lab">' + parts[0] + '</div>' + cells.map(function(c, i){ return '<div class="m ' + c + '" title="' + meses[i] + '"></div>'; }).join('');
+    });
+    tl.innerHTML = html;
+  });
+})();
+</script>
+<script>
+(function(){
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var total = slides.length;
+  var idx = 0;
+  var secEl = document.getElementById('sec-label');
+  var countEl = document.getElementById('slide-count');
+  var dotsWrap = document.getElementById('dots');
+  var prevBtn = document.getElementById('prevBtn');
+  var nextBtn = document.getElementById('nextBtn');
+  var fsBtn = document.getElementById('fsBtn');
+  var themeBtn = document.getElementById('themeBtn');
+  var slidesWrap = document.getElementById('slides');
+  var root = document.documentElement;
+  var isDark = false; // Tema claro por defecto, sin importar la preferencia del SO/navegador.
+
+  function applyTheme(){
+    if (isDark){ root.setAttribute('data-theme', 'dark'); themeBtn.textContent = '☾'; themeBtn.title = 'Cambiar a tema claro'; }
+    else { root.removeAttribute('data-theme'); themeBtn.textContent = '☀'; themeBtn.title = 'Cambiar a tema oscuro'; }
+  }
+  themeBtn.addEventListener('click', function(){ isDark = !isDark; applyTheme(); });
+  applyTheme();
+
+  slides.forEach(function(s, i){
+    var d = document.createElement('button');
+    d.className = 'dot';
+    d.setAttribute('aria-label', 'Ir a la diapositiva ' + (i + 1));
+    d.addEventListener('click', function(){ go(i); });
+    dotsWrap.appendChild(d);
+  });
+  var dots = Array.prototype.slice.call(dotsWrap.children);
+
+  function render(){
+    slides.forEach(function(s, i){ s.classList.toggle('active', i === idx); });
+    dots.forEach(function(d, i){ d.classList.toggle('active', i === idx); });
+    secEl.textContent = slides[idx].getAttribute('data-section') || '';
+    countEl.textContent = (idx + 1) + ' / ' + total;
+    prevBtn.disabled = idx === 0;
+    nextBtn.disabled = idx === total - 1;
+    slides[idx].scrollTop = 0;
+  }
+  function go(i){
+    idx = Math.max(0, Math.min(total - 1, i));
+    render();
+  }
+
+  prevBtn.addEventListener('click', function(){ go(idx - 1); });
+  nextBtn.addEventListener('click', function(){ go(idx + 1); });
+
+  window.addEventListener('keydown', function(e){
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown'){ e.preventDefault(); go(idx + 1); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp'){ e.preventDefault(); go(idx - 1); }
+    else if (e.key === 'Home'){ go(0); }
+    else if (e.key === 'End'){ go(total - 1); }
+  });
+
+  var touchX = null;
+  slidesWrap.addEventListener('touchstart', function(e){ touchX = e.touches[0].clientX; }, {passive:true});
+  slidesWrap.addEventListener('touchend', function(e){
+    if (touchX === null) return;
+    var dx = e.changedTouches[0].clientX - touchX;
+    if (Math.abs(dx) > 50){ dx < 0 ? go(idx + 1) : go(idx - 1); }
+    touchX = null;
+  }, {passive:true});
+
+  fsBtn.addEventListener('click', function(){
+    try{
+      if (!document.fullscreenElement){ document.documentElement.requestFullscreen(); }
+      else { document.exitFullscreen(); }
+    } catch(err){ /* pantalla completa no disponible */ }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -33,3 +33,10 @@ logs/
 *credentials*.json
 *service-account*.json
 *-sa.json
+
+# Excepción: reportes chicos de metadatos (esquemas, conteos por mes), sin datos de clientes
+!referencia/**/reportes_corrida/*.csv
+
+# Carpetas del pipeline productivo (los CSV mensuales de entrada y salida)
+input/
+output/

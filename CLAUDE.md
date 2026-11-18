@@ -1,18 +1,19 @@
 # CLAUDE.md — EyFPipeline
 
-Pipeline compartido para el Experimento Colaborativo de DMEyF 2026 (UBA): el notebook baseline de la cátedra convertido en scripts que corren de punta a punta en Google Cloud.
+Repo del equipo para DMEyF 2026 (UBA): el pipeline productivo de la Segunda Competencia (fábrica de modelos en Google Cloud + producción mensual en ≤15 min) y el Experimento Colaborativo (features de Random Forest sobre el LightGBM baseline).
 
-**Antes de hacer nada, leé `HANDOFF.md`**: contexto, requisitos, pipeline propuesto, preguntas abiertas y estado. Actualizá su sección "Estado" al terminar cada tarea.
+**Antes de hacer nada, leé `HANDOFF.md`**: alcance, mapa del repo, datos, consignas, requisitos, arquitectura propuesta, preguntas abiertas y estado. Actualizá su sección "Estado" al terminar cada tarea.
 
 Idioma: español rioplatense; los términos técnicos quedan en inglés.
 
-## Reglas cortas (el detalle está en HANDOFF.md §6)
-- `docs/guia/` (la guía del alumno) manda sobre todo lo demás. `docs/baseline/` tiene el notebook original: no se edita.
-- Determinismo: orden de filas fijo, `deterministic=True` + `force_row_wise=True` en LightGBM, la semilla pasada a todo el azar, versiones fijadas. Dos corridas tienen que dar las mismas huellas.
-- Semillas solo desde la configuración de cada integrante (`configs/semillas/`), nunca escritas a mano en el código.
+## Reglas cortas (el detalle está en HANDOFF.md §3 y §6)
+- `docs/catedra/` son las consignas: mandan sobre todo lo demás y no se editan. `docs/equipo/` y `referencia/` son insumos del equipo: se leen, no se reescriben.
+- Meses: estrategias y modelos solo con 201901–201912. Colaborativo: test en 201910, y 201911–12 no se usan. Desde 202001, el crudo solo sirve para simular `input/`; lo posterior a 202006 no se toca. El código lo tiene que hacer cumplir.
+- Determinismo: orden de filas fijo (`ORDER BY foto_mes, numero_de_cliente`), `deterministic=True` + `force_row_wise=True` en LightGBM, la semilla pasada a todo el azar, versiones fijadas. Dos corridas tienen que dar las mismas huellas.
+- Semillas solo desde la configuración, nunca escritas a mano en el código.
+- Las features se calculan con el mismo código en entrenamiento y en producción.
 - Ceteris paribus: un experimento = una configuración que cambia un solo eje respecto del baseline.
-- 201910 solo para la comparación final; 201911 y 201912 prohibidos. El código lo tiene que hacer cumplir.
-- Repo público y compartido: nada de datos, modelos, credenciales, tokens, rutas absolutas ni nombres personales de proyecto o bucket en git.
-- Código simple y comentado con el porqué: el alumno rinde un examen sin LLMs sobre cada decisión.
+- Repo público y compartido: nada de datos (`data/`, `input/`, `output/`), modelos, credenciales, tokens ni rutas absolutas en git.
+- Código simple y comentado con el porqué: hay un examen sin LLMs y todo el equipo tiene que poder operar el pipeline.
 - `../EyF` es el repo personal del alumno: se lee como referencia, no se modifica. Este repo tiene que funcionar solo desde un clon.
 - Commits chicos; no crear remotos ni hacer push sin pedido explícito.
