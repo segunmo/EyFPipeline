@@ -42,7 +42,8 @@ flowchart TB
 | Relación entre árboles | redundantes (bootstrap de los mismos datos) | complementarios (cada uno corrige al anterior) |
 | Qué hace la LR | repondera reglas muy parecidas: riesgo de sobreajuste | combina reglas distintas |
 | Hojas por árbol | ~109 (la que medimos) | 12, como el paper |
-| Positivos por hoja en 201906 | ~0,6 | ~100 en promedio (128.370 filas / 12 hojas × 0,98% de bajas) |
+| Positivos por hoja en 201906 | ~11 en promedio (128.370 / 109 × 0,98%), pero las hojas más chicas (≥200 filas en 3 meses ≈ 68 en un mes) tienen menos de 1 | ~100 en promedio (128.370 / 12 × 0,98%) |
+| Pesos de la LR por cada baja de 201906 | 27.784 / 1.254 ≈ 22 | 6.000 / 1.254 ≈ 5 |
 
 Además, el paper separa generador y LR por un motivo operativo: los árboles se reentrenan cada tanto y la LR se **actualiza con los datos más recientes**. Acá pasa lo mismo: el generador ve 201903–05 y la LR se ajusta en 201906, un mes más cerca de lo que se predice.
 
