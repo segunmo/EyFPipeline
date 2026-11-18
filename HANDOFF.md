@@ -68,7 +68,12 @@ data/                              (fuera de git)
 - **Colaborativo:** train 201903–201906, validación (BO) 201908, test 201910 (solo para la comparación final). 201911 y 201912 no se usan.
 - **Pipeline:** hay que dejarlo funcionando con la secuencia **202001 → 202006** como archivos de entrada simulados. En la clase, la cátedra entrega 202007, 202008 y 202009.
 - El `.gz` llega hasta 202108, mucho más allá de lo permitido. **Nada a partir de 202001 se usa para entrenar ni para decidir.** De 202001 a 202006 solo se usan para generar los CSV de `input/` (sin clase), y lo posterior a 202006 no se toca. Que el código lo haga cumplir.
-- La clase se puede reconstruir desde el crudo (ver `../EyF/competencia/preparar_datos.py`): BAJA+1 si el cliente no está en t+1, BAJA+2 si está en t+1 pero no en t+2. Antes de usar un target reconstruido, verificar que coincide con los conteos de `target_y_filas_por_mes.csv` (columna `entrada`).
+- **Armado de datos (decisión del alumno, 2026-11-18):** el CSV con clase de la cátedra (`competencia_02_202006.csv`) pesa más de 10 GB y **no se va a bajar**. El pipeline arma sus datos desde `data/competencia_02_crudo.csv.gz`, y eso es una etapa más (la etapa 1, §7):
+  - Reconstruye `clase_ternaria`: BAJA_1 si el cliente no está en t+1, BAJA_2 si está en t+1 pero no en t+2 (ver `../EyF/competencia/preparar_datos.py`). Usa las etiquetas con guion bajo del parquet del equipo.
+  - Aplica las mismas anulaciones: en 201911 solo queda BAJA_1 y en 201912 no hay clase.
+  - Verifica los conteos contra `target_y_filas_por_mes.csv`, columna `entrada`. Ese CSV salió del archivo de la cátedra, así que valida la reconstrucción.
+  - Verifica las features contra `data/features/competencia_02_202006_fe.parquet`.
+  - Mientras tanto, la fase A puede leer el parquet del equipo directamente.
 
 ## 4. Entrega A — Experimento Colaborativo
 
@@ -114,7 +119,7 @@ Cosas del notebook para **no** portar tal cual. No cambian los resultados, pero 
 
 | # | Variante | Estado |
 |---|---|---|
-| 1 | Hojas del RF → one-hot → regresión logística regularizada (adaptación del paper) | pendiente |
+| 1 | Hojas del RF → one-hot → regresión logística regularizada (adaptación del paper) | pendiente: **es la parte del alumno** (§4.2) |
 | 2 | Probabilidades RF (media, desvío, P10–P90, rango, IQR) como features de LGBM | pendiente |
 | 3 | Perfiles de hojas: proporción de árboles cuyo último split usa cada variable. v2 = HP del baseline; v2.1 = LGBM reoptimizado | hecho, en notebooks |
 
@@ -133,6 +138,41 @@ Antecedentes que el diseño tiene que tener en cuenta:
 - **Un compañero de otro equipo** (`../EyF/research/Baseline y features RF.html`) encontró que un control sin target (un embedding no supervisado) **empata** con las features RF (+3.4M contra +3.1M). Sin ese control no se puede atribuir la mejora al RF. Sumarlo como variante.
 - **La Primera Competencia** (`../EyF/competencia/experimentos/037*`): usar las hojas del RF como features perdió −46M (como categóricas) y −12M (como numéricas).
 - **El tutor** pidió mostrar qué aporta el RF que no aporte una iteración más de LightGBM. El control natural es stacking o blend con un LGBM out-of-fold.
+
+### 4.2 La parte del alumno: variante 1, árboles + regresión logística
+
+**Qué es:** una replicación del paper de Facebook/Meta (He et al. 2014, lectura en `docs/referencias/06_paper_facebook_ctr_2014.md`). Un modelo de árboles transforma cada fila en el vector de hojas donde cae, ese vector se codifica one-hot y sobre esa representación se ajusta una regresión logística regularizada. **El alumno no espera que le gane a LightGBM.** El objetivo es probar el método, medirlo bien y entender por qué rinde lo que rinde. Que el híbrido pierda contra el baseline es un resultado válido y hay que reportarlo igual de bien.
+
+**Diseño del equipo** (`docs/equipo/diseno_experimental_resumen_v2.md`, variante 1). Generador de árboles = **Random Forest**: "entrenar un par de RF y después las logísticas".
+
+| Etapa | Meses | Por qué |
+|---|---|---|
+| Generador RF (desarrollo) | ajuste 201903–201905 | |
+| Regresión logística (desarrollo) | ajuste sobre las hojas de **201906**, un mes que el RF no vio | Evita el leakage de ajustar la LR con hojas de filas que el RF ya usó: no hace falta OOB |
+| Selección (C de la LR, configuración del RF) | AUC en **201908** (y la curva de ganancia para elegir el corte) | La misma regla que el baseline |
+| Final | ganancia en **201910**, con el corte elegido en agosto | El diseño dice "se reentrena según el calendario común, desplazando generador e híbrido". **Propuesta:** RF con 201903–201907 y LR con las hojas de 201908, para usar datos hasta agosto como el baseline final y que la LR siga viendo un mes que el RF no vio. **Confirmar con el alumno antes de correr el final** y registrarlo en `DESVIOS_BASELINE.md` si se aparta del baseline. |
+
+Comparaciones (siguen la estructura del paper, que compara árboles solos, LR sola e híbrido):
+
+| Brazo | Qué es | Para qué |
+|---|---|---|
+| Baseline LGBM | §4.1, los modelos ya guardados | referencia común del equipo |
+| RF solo | el score del mismo RF generador | sale gratis; ¿la LR agrega algo sobre el RF que la alimenta? |
+| LR sola | logística sobre las variables originales (imputadas y estandarizadas, o binneadas) | el "LR only" del paper: ¿cuánto aporta la transformación con árboles? |
+| **RF hojas + LR** | el híbrido | la hipótesis |
+| (opcional) LGBM hojas + LR | la variante literal del paper, que usa GBDT | ¿el generador importa? Es barato reusando un baseline guardado, y `predict(pred_leaf=True)` da las hojas |
+
+"Un par de RF": al menos dos configuraciones del generador, por ejemplo una chica y regularizada y otra con la mejor configuración de una BO corta. El tamaño del one-hot depende de eso. Para tener 6 curvas comparables con las 6 semillas del baseline, la semilla varía en el **RF** (la LR con `liblinear` o `saga` es prácticamente determinista).
+
+Métricas: ganancia (curva y media de 6 semillas al corte de agosto), AUC y, como en el paper, **Normalized Entropy y calibración**. `is_unbalance` en el baseline (D3) descalibra a LightGBM, y eso hay que tenerlo en cuenta al comparar.
+
+Notas de implementación (verificar, no son medidas):
+- Hojas: `RandomForestClassifier.apply(X)` devuelve una matriz filas × árboles de ids de hoja. Se codifica con `OneHotEncoder(handle_unknown='ignore')` ajustado en el mes de ajuste de la LR, en formato **sparse**.
+- Dimensión: ≈ árboles × hojas por árbol columnas, con exactamente "árboles" valores no nulos por fila. Con 300 árboles de profundidad ≤ 10 quedan menos de 300k columnas y unos 40M no nulos para un mes: entra en RAM. Con los 1.000 árboles de profundidad 30 del RF de perfiles, no conviene. Medir antes.
+- Faltantes: sklearn ≥ 1.4 acepta NaN en RandomForest. El RF de perfiles del equipo imputa con medianas aprendidas en el ajuste. Elegir uno y documentarlo, y para la "LR sola" imputar igual.
+- LR: L2 (o L1 para ver cuántas hojas sobreviven). Buscar `C` en una grilla chica por AUC en 201908. `class_weight` queda como decisión explícita.
+- Clientes: un RF entrenado con 201903–05 vio otras fotos de los mismos clientes que aparecen en 201906. Es la misma limitación que se le reconoce al OOB (va en "Limitaciones").
+- Punto de partida para los hiperparámetros del RF: el compañero de otro equipo usó 300 árboles, profundidad 10 y mínimo 200 filas por hoja (`../EyF/research/Baseline y features RF.html`).
 
 **Formato de entrega:** un video grupal con hipótesis, diseño, limitaciones, resultados, y conclusiones con próximos pasos. La bibliografía va por Zulip. El cap. 8 de `../EyF/docs/DMEyF_2026.md` describe la dinámica de los grupos A y B.
 
@@ -206,15 +246,16 @@ Resueltas el 2026-11-18:
 - **Semillas:** las del equipo, con un comentario de que pueden cambiar (§6.2).
 - **Comisión:** el alumno es de la de los lunes; la consigna B aplica.
 - **Slides con nombres:** se versionan tal cual.
+- **La parte del alumno:** la variante 1, árboles RF + regresión logística (§4.2). Es una replicación del paper; no se espera que le gane a LightGBM.
+- **Calendario:** el de las notas de la cátedra, también para el pipeline B (201911 solo BAJA_1, 201912 sin clase). El de las slides `pipeline_competencia_2.html` no se usa.
+- **CSV de la cátedra:** no se baja (más de 10 GB). El pipeline arma los datos desde el crudo y verifica contra el parquet y los conteos (§3).
 
 Abiertas:
-1. ¿Cuál es exactamente **"la parte del alumno"** del colaborativo? ¿Alguna de las variantes pendientes (logística o probabilidades RF), los controles, o la conversión de perfiles?
-2. ¿Dónde están las notebooks de perfiles (v2 y v2.1, `Comparacion_ganancias.ipynb`, `datos/procedencia.json`)? ¿Hacen falta acá?
-3. ¿Hace falta `competencia_02_202006.csv` (el CSV con clase de la cátedra), o alcanza con reconstruir la clase desde el crudo?
-4. Falta `test_feature_engineering_duckdb.py`, que `FEATURE_ENGINEERING.md` menciona. ¿Existe?
-5. **Calendario del pipeline B:** las slides (`pipeline_competencia_2.html`) entrenan con 201901–201910, validan en 201911, testean en 201912 y predicen 202002. Eso choca con las notas (201911 solo tiene BAJA+1 y 201912 no tiene clase). ¿Cuál vale? (No bloquea A.)
-6. GCP: proyecto, región, tipo de VM y créditos. El notebook corrió en el entorno estándar con el bucket en `/home/ds/buckets/b1/C2/` y Python 3.14. ¿Se sigue usando ese?
-7. ¿Fecha y usuarios para compartir el repo de GitHub? (Crear el remoto y hacer push lo decide el alumno.)
+1. Meses del final de la variante 1: ¿RF con 201903–07 y LR con 201908, como propone §4.2? Hay que confirmarlo antes de correr el final.
+2. Las notebooks de perfiles (v2 y v2.1, `Comparacion_ganancias.ipynb`) no hacen falta para la variante 1. Solo si después se portan los perfiles.
+3. Falta `test_feature_engineering_duckdb.py`, que `FEATURE_ENGINEERING.md` menciona. Se puede escribir un test equivalente al portar el FE (fase B).
+4. GCP: proyecto, región, tipo de VM y créditos. El notebook corrió en el entorno estándar con el bucket en `/home/ds/buckets/b1/C2/` y Python 3.14. ¿Se sigue usando ese?
+5. ¿Fecha y usuarios para compartir el repo de GitHub? (Crear el remoto y hacer push lo decide el alumno.)
 
 ## 10. Referencias en `../EyF`
 
@@ -234,18 +275,17 @@ El código de `../EyF/competencia/src/` se puede copiar y adaptar, pero este rep
 ## 11. Primeros pasos sugeridos
 
 **Fase A (colaborativo, primero):**
-1. Aclarar con el alumno la pregunta 1 de §9: cuál es su parte.
-2. Configuración + carga de datos: leer el parquet del equipo **ordenado por clave**, con las semillas centralizadas y la guarda de meses.
-3. Baseline en scripts (§4.1), en dos pasos:
-   - Evaluación: cargar los 6 modelos guardados y reproducir `referencia/modelos_baseline_equipo_manifiesto.csv` (es rápido; ya se verificó que da exacto).
-   - Reentreno: los 6 finales con los HP del trial 56 y 2.689 rondas. Comparar contra esas ganancias.
-   - La BO completa (≈67 trials × 10 min ≈ 11 h) va en GCP, y solo si hace falta.
-4. Una etapa de "features extra" enchufable (RF: perfiles, probabilidades, hojas), con OOB en train y control sin target. Implementar la variante que le toque al alumno.
-5. Tabla y curvas comparativas contra el baseline: Δ pareado por semilla a un corte elegido en agosto.
+1. Configuración + carga de datos: leer el parquet del equipo **ordenado por clave**, con las semillas centralizadas, la guarda de meses y las funciones comunes de ganancia (curva, corte de agosto) y métricas (AUC, NE, calibración).
+2. Baseline como referencia (§4.1): cargar los 6 modelos guardados y reproducir `referencia/modelos_baseline_equipo_manifiesto.csv` (es rápido; ya se verificó que da exacto). Guardar sus predicciones de 201908 y 201910 para la comparación. Reentrenarlo no hace falta para la variante 1; la BO completa (≈11 h) no se repite.
+3. Variante 1 (§4.2), en desarrollo (RF 201903–05 → LR en 201906 → AUC y ganancia en 201908):
+   - Antes, medir tiempo y memoria con **un** RF y una LR.
+   - Correr los brazos RF solo, LR sola y RF hojas + LR, con dos configuraciones de RF.
+4. Final de la variante 1 en 201910 con 6 semillas de RF, con los meses confirmados (§9, pregunta 1) y el corte elegido en agosto.
+5. Tabla y curvas contra el baseline: Δ pareado por semilla, más AUC, NE y calibración. Escribir el README del experimento (hipótesis, diseño, limitaciones, resultados) para alimentar el video.
 
 **Fase B (pipeline, después):**
-6. `docs/arquitectura.md`: respuestas a las 5 preguntas de las slides y decisiones de meses, sin código.
-7. Datos y features desde el crudo, verificando igualdad contra `data/features/competencia_02_202006_fe.parquet`.
+6. `docs/arquitectura.md`: respuestas a las 5 preguntas de las slides y decisiones de meses (las de las notas), sin código.
+7. Etapa 1 de armado de datos: desde el crudo, reconstruir la clase y verificar contra `target_y_filas_por_mes.csv`. Después, las features, verificando igualdad contra `data/features/competencia_02_202006_fe.parquet`.
 8. Generar `input/202001.csv` … `input/202006.csv` desde el crudo y un esqueleto de producción que corra en ≤15 min.
 
 ## 12. Estado
@@ -255,3 +295,4 @@ El código de `../EyF/competencia/src/` se puede copiar y adaptar, pero este rep
 | 2026-11-18 | Repo creado: handoff, `CLAUDE.md`, `README.md`, `.gitignore`, lectura del paper. |
 | 2026-11-18 | Se ordenó el material del alumno: consignas → `docs/catedra/`, diseño y slides del equipo → `docs/equipo/`, FE del equipo → `referencia/fe_duckdb/`, dataset y parquet → `data/`. Se borró una segunda copia byte a byte idéntica de los archivos de FE. Se verificó el contenido del crudo y del parquet (§3). Sin código todavía. |
 | 2026-11-18 | Llegó el baseline del equipo. El notebook pasó a `docs/baseline/` y los 6 modelos a `data/modelos_baseline_equipo/`. Se documentó el baseline real (§4.1) con sus diferencias contra las notas. Se verificó que los modelos reproducen 201910 (288.567M a 4.000, 288.75M a 4.500) y se guardó el manifiesto. Respuestas del alumno incorporadas (§1, §6.2, §9). |
+| 2026-11-18 | Se definió la parte del alumno: variante 1, RF hojas + LR (§4.2), con brazos de control y propuesta de meses para el final. Calendario: el de las notas. El CSV de la cátedra no se baja: el armado de datos desde el crudo es parte del pipeline (§3). Fase A reordenada (§11). |
