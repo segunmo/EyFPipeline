@@ -23,8 +23,9 @@ def leer_meses(meses, uso: str, ruta=None) -> pd.DataFrame:
     lista = ", ".join(str(m) for m in meses)  # son int validados: no hay riesgo de inyección
     sql = (f"SELECT * FROM read_parquet(?) WHERE {config.MES} IN ({lista}) "
            f"ORDER BY {config.MES}, {config.ID}")
-    con = duckdb.connect(config={"enable_progress_bar": False})  # la barra ensucia los logs
+    con = duckdb.connect()
     try:
+        con.execute("SET enable_progress_bar = false")  # la barra ensucia los logs
         # Paso por Arrow → pandas, que es la misma conversión que hace pd.read_parquet
         # (lo que usó el notebook): mismos dtypes, mismos NaN.
         df = con.execute(sql, [ruta]).fetch_arrow_table().to_pandas()
