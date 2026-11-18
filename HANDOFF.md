@@ -152,6 +152,13 @@ Antecedentes que el diseño tiene que tener en cuenta:
 | Selección (C de la LR, configuración del RF) | AUC en **201908** (y la curva de ganancia para elegir el corte) | La misma regla que el baseline |
 | Final | ganancia en **201910**, con el corte elegido en agosto | El diseño dice "se reentrena según el calendario común, desplazando generador e híbrido". **Propuesta:** RF con 201903–201907 y LR con las hojas de 201908, para usar datos hasta agosto como el baseline final y que la LR siga viendo un mes que el RF no vio. **Confirmar con el alumno antes de correr el final** y registrarlo en `DESVIOS_BASELINE.md` si se aparta del baseline. |
 
+**Cambio de diseño (decisión del alumno, 2026-11-18): el reparto de meses pasa a ser un eje del experimento.** Hay que avisarle al equipo, porque el resumen del diseño dice "LR en 201906, mes no visto por el generador".
+- **separado**: generador 03–05 y LR 06, lo de la tabla de arriba. Sin reuso de filas, pero la LR tiene unas 1.250 bajas.
+- **mismos**: generador y LR con 03–06, el mismo calendario que el baseline. La LR tiene unas 5.000 bajas y aprende sobre hojas armadas con esas filas (reuso del train). Eso **no infla** la evaluación, porque agosto no lo ve nadie: si daña, se ve como peor rendimiento en 201908. El paper, por lo que se entiende, tampoco separa los datos de árboles y LR (tiene cientos de millones de filas).
+- **201907 no entra en desarrollo**: al predecir agosto, el último mes con clase conocida es junio.
+- **Generadores**: RF de 12, 32 y ~109 hojas por árbol (300 árboles, un solo eje) y LightGBM de 500 árboles × 12 hojas (la versión literal del paper, `docs/v1_lgbm_hojas_lr.md`). La grilla es C ∈ {1e-4 … 1}. La config está en `experimentos/v1_rf_lr/config.py`.
+- **El final** hereda el reparto ganador, desplazado hasta 201908. Por ejemplo, con "mismos": generador y LR con 03–08, igual que el baseline (D4). Hay que confirmarlo.
+
 Comparaciones (siguen la estructura del paper, que compara árboles solos, LR sola e híbrido):
 
 | Brazo | Qué es | Para qué |
@@ -251,7 +258,7 @@ Resueltas el 2026-11-18:
 - **CSV de la cátedra:** no se baja (más de 10 GB). El pipeline arma los datos desde el crudo y verifica contra el parquet y los conteos (§3).
 
 Abiertas:
-1. Meses del final de la variante 1: ¿RF con 201903–07 y LR con 201908, como propone §4.2? Hay que confirmarlo antes de correr el final.
+1. Meses del final de la variante 1: depende del reparto que gane en desarrollo (§4.2). Con "separado", RF con 201903–07 y LR con 201908; con "mismos", los dos con 201903–08. Hay que confirmarlo antes de correr el final.
 2. Las notebooks de perfiles (v2 y v2.1, `Comparacion_ganancias.ipynb`) no hacen falta para la variante 1. Solo si después se portan los perfiles.
 3. Falta `test_feature_engineering_duckdb.py`, que `FEATURE_ENGINEERING.md` menciona. Se puede escribir un test equivalente al portar el FE (fase B).
 4. GCP: proyecto, región, tipo de VM y créditos. El notebook corrió en el entorno estándar con el bucket en `/home/ds/buckets/b1/C2/` y Python 3.14. ¿Se sigue usando ese?

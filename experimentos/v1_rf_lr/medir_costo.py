@@ -62,7 +62,7 @@ def main() -> None:
     print(f"RF: {cfg.RF_MEDICION} | semilla {config.SEMILLA} | núcleos {psutil.cpu_count()}")
 
     # 1. RF con 201903–05
-    df = leer_meses(cfg.MESES_RF, "ajuste")
+    df = leer_meses(cfg.REPARTOS["separado"]["generador"], "ajuste")
     X, y = hibrido.matriz(df), target_binario(df)
     del df
     m.etapa("leer RF 201903-05", filas=X.shape[0], columnas=X.shape[1], x_gb=round(X.nbytes / GB, 2))
@@ -74,7 +74,7 @@ def main() -> None:
             rf_pickle_mb=round(len(pickle.dumps(rf)) / 1024 ** 2, 1))
 
     # 2. Hojas de 201906 → one-hot → LR
-    df = leer_meses([cfg.MES_LR], "ajuste")
+    df = leer_meses(cfg.REPARTOS["separado"]["lr"], "ajuste")
     y_lr = target_binario(df)
     H = hibrido.hojas(rf, hibrido.matriz(df))
     del df

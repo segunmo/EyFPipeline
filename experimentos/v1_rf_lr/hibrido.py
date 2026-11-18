@@ -6,6 +6,7 @@ Cada árbol es una variable categórica cuyo valor es la hoja donde cae la fila.
 esa variable = una columna por (árbol, hoja). Cada fila tiene exactamente un 1 por árbol.
 La LR aprende un peso por hoja, o sea un peso por regla (camino raíz→hoja).
 """
+import lightgbm as lgb
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
@@ -69,6 +70,16 @@ def ajustar_codificador(hojas_ajuste: np.ndarray) -> OneHotEncoder:
 def entrenar_lr(X_hojas, y, C: float, fijos: dict) -> LogisticRegression:
     # C = 1/λ: más chico es más regularización. Sin semilla: lbfgs no usa azar.
     return LogisticRegression(C=C, **fijos).fit(X_hojas, y)
+
+
+def entrenar_lgbm(X, y, params: dict, rondas: int, semilla: int) -> lgb.Booster:
+    """Generador GBDT (la versión del paper). La semilla fija el bagging y el feature_fraction."""
+    return lgb.train({**params, "seed": semilla}, lgb.Dataset(X, label=y), num_boost_round=rondas)
+
+
+def hojas_lgbm(booster: lgb.Booster, X) -> np.ndarray:
+    """Índice de hoja (0..num_leaves-1) de cada fila en cada árbol: filas × rondas."""
+    return booster.predict(X, pred_leaf=True)
 
 
 def hojas_por_arbol(rf: RandomForestClassifier) -> np.ndarray:

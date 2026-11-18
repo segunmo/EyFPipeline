@@ -2,7 +2,7 @@
 
 Es la versión **literal** del paper de He et al. (2014): el generador de árboles es un GBDT (acá, LightGBM) en vez del Random Forest que usa la variante del equipo. Es un brazo de control: sirve para responder **¿importa qué modelo genera las hojas?**
 
-> Estado: **propuesta, sin correr.** Los costos son estimaciones, no mediciones. Los hiperparámetros están para discutir.
+> Estado: **desarrollo corrido una vez (2026-11-18), sin la verificación de determinismo.** Los resultados están en `resultados/v1_rf_lr/desarrollo_*.csv`. Se va a repetir antes de la entrega.
 
 ---
 
@@ -62,8 +62,18 @@ flowchart LR
     DES -->|"C y corte fijos"| FIN
 ```
 
-- La LR se ajusta en un mes que el generador **no vio**. Si usara las hojas de las filas con las que se armaron los árboles, aprendería pesos sobre reglas que ya están ajustadas a esas mismas etiquetas (leakage).
-- 201907 y 201909 no se usan en desarrollo. 201910 solo para el final. 201911–12, nunca.
+El diagrama muestra el reparto **"separado"**: la LR se ajusta en un mes que el generador **no vio**. Si usara las hojas de las filas con las que se armaron los árboles, aprendería pesos sobre reglas que ya están ajustadas a esas mismas etiquetas (reuso del train).
+
+**Se corre también el reparto "mismos"** (decisión del alumno, 2026-11-18): generador y LR con 201903–06, el calendario del baseline.
+
+| | Generador | LR | Bajas para la LR | Riesgo |
+|---|---|---|---|---|
+| separado | 03–05 | 06 | ~1.250 | ninguno de reuso, pero la LR tiene pocos datos |
+| mismos | 03–06 | 03–06 | ~5.000 | reuso del train: la LR puede sobreajustar |
+
+El reuso **no infla la evaluación**, porque 201908 no lo ve ninguno de los dos. Si daña, se ve en agosto como peor rendimiento. Con hojas gruesas (12 hojas, ≥200 filas) se espera que dañe poco.
+
+- 201907 no entra en desarrollo: al predecir agosto, el último mes con clase conocida es junio (el BAJA_2 de julio se sabe en septiembre). 201910 solo para el final. 201911–12, nunca.
 - Mismo calendario que el brazo RF: así la única diferencia entre los dos híbridos es el generador (ceteris paribus).
 
 ## 4. Configuración propuesta (para discutir)
