@@ -1,0 +1,35 @@
+# Entorno
+venv/
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+
+# Datos (el repo es público)
+data/
+*.csv
+*.csv.gz
+*.parquet
+*.parquet.gzip
+
+# Salidas: modelos, bases de Optuna, predicciones, logs
+work/
+artifacts/
+*.sav
+*.pkl
+*.txt.model
+*.db
+*.sqlite
+*.npy
+logs/
+
+# Secretos (GCP, GitHub)
+.env
+*.env
+*token*
+*.pem
+*.key
+*credentials*.json
+*service-account*.json
+*-sa.json
