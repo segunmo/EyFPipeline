@@ -24,6 +24,11 @@ GRIS = "#6b6a63"
 TEXTO = "#2b2a26"
 
 
+def rango(meses) -> str:
+    """[201903, 201904, 201905] -> '201903–05'; [201906] -> '201906'."""
+    return str(meses[0]) if len(meses) == 1 else f"{meses[0]}–{meses[-1] % 100:02d}"
+
+
 def estilo(ax, titulo):
     ax.set_title(titulo, color=TEXTO, fontsize=11, loc="left")
     ax.grid(alpha=0.25, linewidth=0.6)
@@ -48,8 +53,7 @@ def grafico_auc_vs_c(t: pd.DataFrame) -> None:
         ax.set_xscale("log")
         ax.set_xlabel("C de la LR (más chico = más regularización)", color=TEXTO)
         meses = cfg.REPARTOS[reparto]
-        estilo(ax, f"{reparto}: generador {meses['generador'][0]}–{meses['generador'][-1] % 100:02d}, "
-                   f"LR {meses['lr'][0]}–{meses['lr'][-1] % 100:02d}")
+        estilo(ax, f"{reparto}: generador {rango(meses['generador'])}, LR {rango(meses['lr'])}")
     ejes[0].set_ylabel("AUC en 201908", color=TEXTO)
     ejes[0].legend(fontsize=8, frameon=False, loc="lower left")
     fig.suptitle("Variante 1, desarrollo: AUC según C (punteado = generador solo)", color=TEXTO, x=0.01, ha="left")
