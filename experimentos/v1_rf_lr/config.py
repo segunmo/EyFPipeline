@@ -62,3 +62,23 @@ LR_FIJOS = {"l1_ratio": 0.0, "solver": "lbfgs", "max_iter": 2000, "tol": 1e-4, "
 # >100.000 filas C=1 casi no regulariza. En el paso 3, C=1 sobreajustó (AUC 0,84 en agosto).
 GRILLA_C = [1e-4, 3e-4, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1, 1.0]
 C_MEDICION = 1.0  # solo para medir costo en el paso 3
+
+# --- Final en 201910 (decisión del alumno, 2026-11-20) --------------------------------
+# Dos brazos, elegidos con el desarrollo en 201908, ANTES de mirar 201910:
+# - A: el mejor híbrido con generador RF (la variante del equipo). RF-109, "mismos", C=0,003.
+# - B: el mejor híbrido de todo el desarrollo por AUC. LGBM-12, "separado", C=0,01 (control:
+#   ¿importa el generador?). Cuál va a la matriz común se decide después.
+# Los meses son los del desarrollo DESPLAZADOS hasta 201908, como el baseline final (D4):
+# al predecir octubre, el último mes con clase conocida es agosto. DESVÍO D9.
+# El corte de agosto de cada brazo NO se escribe acá: final.py lo lee de desarrollo_metricas.csv.
+MES_TEST = 201910
+FINALES = {  # DESVÍO D9: ver docs/DESVIOS_BASELINE.md
+    "A": {"generador": "RF-109", "reparto": "mismos", "C": 0.003,
+          "generador_meses": [201903, 201904, 201905, 201906, 201907, 201908],
+          "lr_meses": [201903, 201904, 201905, 201906, 201907, 201908]},
+    "B": {"generador": "LGBM-12", "reparto": "separado", "C": 0.01,
+          "generador_meses": [201903, 201904, 201905, 201906, 201907],
+          "lr_meses": [201908]},
+}
+# El corte común de la matriz del equipo (las slides comparan todas las variantes a 4.000).
+CORTE_COMUN = 4000
