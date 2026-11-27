@@ -1,0 +1,39 @@
+# ADR — Registro de decisiones de arquitectura
+
+Cada decisión que cambia cómo se construye u opera el pipeline queda acá (ver [0000](0000-registrar-decisiones.md)). Los ADR no se reescriben: si una decisión cambia, se escribe uno nuevo que reemplaza al anterior.
+
+Diseño de origen: [`docs/superpowers/specs/2026-11-26-pipeline-arquitectura-design.md`](../../docs/superpowers/specs/2026-11-26-pipeline-arquitectura-design.md).
+
+| # | Decisión | Estado |
+|---|---|---|
+| [0000](0000-registrar-decisiones.md) | Registrar las decisiones de arquitectura como ADR | Aceptado |
+| [0001](0001-produccion-serverless-gcs-pub-sub-eventarc.md) | Producción serverless: GCS → Pub/Sub → Eventarc → Workflows → Cloud Run Job | Aceptado |
+| [0002](0002-la-historia-en-parquet-particionado-por.md) | La historia en Parquet particionado por mes, leído con DuckDB | Aceptado |
+| [0003](0003-terraform-plano-un-solo-estado-backend.md) | Terraform plano, un solo estado, backend en GCS | Aceptado |
+| [0004](0004-cada-archivo-se-procesa-una-vez.md) | "Cada archivo se procesa una vez": un ledger en GCS con precondición, en Python | Aceptado |
+| [0005](0005-tiempo-menos-de-5-min-por.md) | Tiempo: menos de 5 min por mes; el job tiene un timeout de 30 min | Aceptado |
+| [0006](0006-cuatro-buckets-separados-el-de-modelos.md) | Cuatro buckets separados; el de modelos está protegido | Aceptado |
+| [0007](0007-el-orquestador-del-mes-es-un.md) | El orquestador del mes es un script de Python con pasos explícitos | Aceptado |
+| [0008](0008-validacion-minima-un-paso-reparar-que.md) | Validación mínima + un paso `reparar` que no falla | Aceptado |
+| [0009](0009-produccion-usa-el-fe-del-equipo.md) | Producción usa el FE del equipo tal cual; no hay reglas nuevas para 2020 | Aceptado |
+| [0010](0010-estrategias-como-modulos-produccion-yaml-en.md) | Estrategias como módulos, `produccion.yaml` en git y chequeo de manifiesto al cargar | Aceptado |
+| [0011](0011-estrategias-del-esqueleto-el-lightgbm-baseline.md) | Estrategias del esqueleto: el LightGBM baseline con 6 semillas y con 1 | Aceptado |
+| [0012](0012-la-fabrica-de-modelos-corre-en.md) | La fábrica de modelos corre en Cloud Batch, en VM spot, con la misma imagen | Aceptado |
+| [0013](0013-proyecto-gcp-personal-en-us-central1.md) | Proyecto GCP personal en `us-central1`; los tres integrantes como owners; los tutores sin acceso | Aceptado |
+| [0014](0014-el-reporte-es-un-html-estatico.md) | El reporte es un HTML estático y CSV en un bucket privado | Aceptado |
+| [0015](0015-la-imagen-se-construye-con-cloud.md) | La imagen se construye con Cloud Build (linux/amd64) | Aceptado |
+
+## Plantilla
+
+```markdown
+# NNNN. Título
+
+- Estado: Propuesto | Aceptado | Reemplazado por NNNN
+- Fecha: AAAA-MM-DD
+- Decidió: quién
+
+## Contexto
+## Decisión
+## Alternativas descartadas
+## Consecuencias
+```

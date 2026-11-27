@@ -4,6 +4,8 @@ Repo del equipo para DMEyF 2026 (UBA): el pipeline productivo de la Segunda Comp
 
 **Antes de hacer nada, leé `HANDOFF.md`**: alcance, mapa del repo, datos, consignas, requisitos, arquitectura propuesta, preguntas abiertas y estado. Actualizá su sección "Estado" al terminar cada tarea.
 
+**Decisiones de arquitectura: `docs/adr/`.** Antes de diseñar o cambiar el pipeline, leé los ADR vigentes (índice en `docs/adr/README.md`). Toda decisión técnica nueva que cambie cómo se construye u opera el pipeline se escribe como un ADR nuevo (Contexto, Decisión, Alternativas, Consecuencias) y se suma al índice. Los ADR no se reescriben: si una decisión cambia, el ADR nuevo reemplaza al viejo y el viejo pasa a `Reemplazado por NNNN`. Las decisiones las aprueba el alumno antes de que se marquen como `Aceptado`.
+
 Idioma: español rioplatense; los términos técnicos quedan en inglés.
 
 ## Reglas cortas (el detalle está en HANDOFF.md §3 y §6)
