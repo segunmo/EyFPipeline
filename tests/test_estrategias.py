@@ -82,3 +82,20 @@ def test_promedio_lgbm_semilla_inexistente(modelo_chico_2_semillas):
     artefactos, X = modelo_chico_2_semillas
     with pytest.raises(ValueError, match="2007"):
         cargar_estrategia("promedio_lgbm").puntuar(X, artefactos, {"semillas": [2007]})
+
+
+def test_promedio_lgbm_usa_todos_los_nucleos_y_da_lo_mismo(modelo_chico_2_semillas, monkeypatch):
+    """Predecir en paralelo es determinista (cada fila se puntúa sola) y hace falta por tiempo:
+    6 modelos de 2.689 árboles sobre 160k filas en un solo hilo no entran en 5 min."""
+    import lightgbm as lgb
+    artefactos, X = modelo_chico_2_semillas
+    hilos = []
+    original = lgb.Booster.predict
+    monkeypatch.setattr(lgb.Booster, "predict",
+                        lambda self, data, **kw: hilos.append(kw.get("num_threads")) or original(self, data, **kw))
+    p = cargar_estrategia("promedio_lgbm").puntuar(X, artefactos, {})
+    assert hilos and all(h in (None, 0) for h in hilos)
+    monkeypatch.undo()
+    esperado = np.mean([lgb.Booster(model_file=str(r)).predict(X, num_threads=1)
+                        for r in artefactos["chico@v1"][1].values()], axis=0)
+    np.testing.assert_array_equal(p, esperado)

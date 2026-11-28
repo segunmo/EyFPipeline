@@ -2,14 +2,18 @@
 
 Repo del equipo para la Segunda Competencia de Data Mining en Economía y Finanzas (DMEyF 2026, UBA). Tiene dos partes:
 
-- **Pipeline productivo.** Una fábrica de modelos que entrena offline en Google Cloud y un pipeline de producción que procesa cada mes nuevo (`input/<yyyymm>.csv` → `output/churn_<yyyymm>.csv` + reporte) en menos de 15 minutos.
+- **Pipeline productivo.** Una fábrica de modelos que entrena offline en Google Cloud y un pipeline de producción que procesa cada mes nuevo (`input/<yyyymm>.csv` → `output/churn_<yyyymm>.csv` + reporte) en menos de 5 minutos por mes.
 - **Experimento Colaborativo.** ¿Las features supervisadas sacadas de un Random Forest mejoran al LightGBM baseline?
 
-**Estado:** en armado. Todavía no hay código; el plan está en [HANDOFF.md](HANDOFF.md).
+**Estado:** el pipeline de producción corre local de punta a punta (parte 1). La nube (Terraform, eventos) es la parte 2. Decisiones de arquitectura: [docs/adr/](docs/adr/README.md). Estado detallado: [HANDOFF.md](HANDOFF.md).
 
 ## Estructura
 
 ```
+comun/             código compartido: almacenes, meses, clase, features (FE del equipo), catálogo, ganancia
+pipeline/          producción: orquestador del mes, ledger, validar, reparar, estrategias, drift, reporte
+fabrica/           entrenamiento offline (por ahora: publicar el baseline en el catálogo)
+docs/adr/          decisiones de arquitectura (leerlas antes de cambiar el pipeline)
 docs/DESVIOS_BASELINE.md  diferencias entre las notas de la cátedra y nuestro baseline (gana el nuestro)
 docs/catedra/      consignas de la cátedra (baseline del colaborativo, pipeline productivo)
 docs/equipo/       diseño experimental y slides del equipo
@@ -21,6 +25,28 @@ data/              dataset crudo y features (fuera de git)
 
 ## Datos
 `data/competencia_02_crudo.csv.gz` (201901–202108, sin clase) no se versiona. Cada integrante lo baja a su `data/` local o lo lee desde el bucket.
+
+## Pipeline productivo: correrlo local
+
+Requisitos: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` y el crudo en `data/competencia_02_crudo.csv.gz`. Los 6 modelos del baseline van en `data/modelos_baseline_equipo/`.
+
+En orden:
+
+| Comando | Qué hace | Tarda |
+|---|---|---|
+| `make test` | tests rápidos, sin datos | ~20 s |
+| `make sembrar` | historia 2019 en `work/local/datos` + `work/simulacion/input/202001..06.csv` | ~1 min |
+| `make publicar-baseline` | los 6 LightGBM al catálogo (`baseline_lgbm@v1`), verificando sus sha256 | segundos |
+| `make paridad` | comprueba que la tubería nueva da la ganancia del baseline en 201910 (288,567M a 4.000) | ~2 min |
+| `make simular` | procesa 202001 → 202006 de a uno | ~3 min por mes |
+| `make estado` | qué meses están `ok`, `fallido` o en curso, y cuánto tardaron | — |
+| `make tablero` | abre `work/local/salidas/reporte/index.html` | — |
+| `make reprocesar MES=202003` | libera el ledger del mes y lo vuelve a correr | ~3 min |
+| `make reset` | vuelve a 2019 (borra todo lo de 2020; no toca modelos) | segundos |
+
+Qué mirar: la salida de cada mes está en `work/local/salidas/output/churn_<yyyymm>.csv` (`numero_de_cliente, probabilidad, enviar, estrategia, ranking`). En el reporte, "Operación" marca los meses que pasaron de 5 min, "Datos" muestra lo que arregló `reparar` y el drift, y "Resultados con clase" muestra la ganancia real de cada estrategia cuando la clase ya maduró, dos meses después.
+
+Para correr un mes a mano: `.venv/bin/python -m pipeline.produccion 202001`. El archivo tiene que estar en `work/local/entrada/input/202001.csv`. Cada mes se procesa una sola vez: si ya está `ok`, no hace nada.
 
 ## Reglas para quienes contribuyen
 - Nunca commitear datos, modelos, credenciales de GCP ni tokens: el repo es público.

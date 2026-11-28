@@ -1,0 +1,127 @@
+"""Comandos de operación del pipeline: `python -m pipeline.operar <comando>`.
+
+  simular --desde 202001 --hasta 202006 [--origen work/simulacion/input]
+      Sube los CSV de a uno a input/ y procesa cada mes (en local, en este mismo proceso).
+  reset [--si]
+      Vuelve los datos al estado de la siembra: borra todo lo de 2020 en adelante (historia,
+      scores, métricas, ledger, corridas, salidas, input/). No toca 2019 ni los modelos.
+  reprocesar --mes M
+      Libera el ledger del mes y lo vuelve a procesar. Es una decisión manual (ADR 0004).
+  estado
+      Una línea por mes: estado del ledger, tiempo total y, si falló, en qué paso.
+
+Los almacenes salen de las variables EYF_* (o de work/local). El modo nube (gs://) de
+simular y reprocesar es la parte 2 del plan.
+"""
+import argparse
+import io
+import json
+import tempfile
+from pathlib import Path
+
+import pandas as pd
+
+from comun import config
+from comun.almacen import Almacenes, almacenes_desde_entorno
+from comun.clase import clase_ternaria
+from comun.meses import sumar_meses, verificar_mes_produccion
+from pipeline import ledger
+from pipeline.config_produccion import leer_config
+from pipeline.produccion import procesar_mes
+from pipeline.sembrar import SIMULADOS_DEFAULT
+
+PRIMER_MES_PRODUCCION = 202001
+
+
+def _es_nube(al: Almacenes) -> bool:
+    return any(a.raiz.startswith("gs://") for a in (al.entrada, al.datos, al.salidas))
+
+
+def _procesar_local(al: Almacenes, mes: int) -> str:
+    if _es_nube(al):
+        raise NotImplementedError("modo nube: lo dispara el evento del bucket (parte 2 del plan)")
+    with tempfile.TemporaryDirectory() as trabajo:
+        return procesar_mes(mes, al, leer_config(), Path(trabajo))["estado"]
+
+
+def simular(al: Almacenes, desde: int, hasta: int, origen: Path) -> int:
+    mes = verificar_mes_produccion(desde)
+    while mes <= hasta:
+        al.entrada.subir(Path(origen) / f"{mes}.csv", f"input/{mes}.csv")
+        print(f"[{mes}] subido; estado: {_procesar_local(al, mes)}", flush=True)
+        mes = sumar_meses(mes, 1)
+    return 0
+
+
+def _mes_de(rel: str) -> int:
+    return int(rel.split("foto_mes=")[1][:6])
+
+
+def reset(al: Almacenes) -> int:
+    borrados = 0
+    for tipo in ("crudo", "reparado", "clase"):
+        for rel in al.datos.listar(f"historia/{tipo}/"):
+            if _mes_de(rel) >= PRIMER_MES_PRODUCCION:
+                al.datos.borrar(rel)
+                borrados += 1
+    for prefijo in ("scores/", "metricas/", "ledger/", "corridas/", "reparaciones/"):
+        borrados += al.datos.borrar_prefijo(prefijo)
+    borrados += al.salidas.borrar_prefijo("output/") + al.salidas.borrar_prefijo("reporte/")
+    borrados += al.entrada.borrar_prefijo("input/")
+    # Procesar 2020 completó la clase de 201911 y 201912: se vuelve a la de la siembra
+    # (ultimo_mes = 201912 → 201911 solo BAJA_1, 201912 sin clase).
+    meses = (201911, 201912)
+    claves = pd.concat([pd.read_parquet(io.BytesIO(al.datos.leer_bytes(
+        f"historia/reparado/foto_mes={m}/data.parquet")))[[config.ID, config.MES]] for m in meses])
+    clase = clase_ternaria(claves, ultimo_mes=meses[-1])
+    for m in meses:
+        buf = io.BytesIO()
+        clase[clase[config.MES] == m].to_parquet(buf, index=False)
+        al.datos.escribir_bytes(f"historia/clase/foto_mes={m}/data.parquet", buf.getvalue())
+    print(f"reset: {borrados} archivos borrados; la historia quedó en 2019", flush=True)
+    return 0
+
+
+def reprocesar(al: Almacenes, mes: int) -> int:
+    ledger.liberar(al.datos, verificar_mes_produccion(mes))
+    print(f"[{mes}] ledger liberado; estado: {_procesar_local(al, mes)}", flush=True)
+    return 0
+
+
+def estado(al: Almacenes) -> int:
+    filas = [json.loads(al.datos.leer_bytes(r)) for r in al.datos.listar("ledger/")]
+    if not filas:
+        print("ningún mes procesado todavía (la historia termina en 201912)")
+    for r in filas:
+        detalle = f"falló en {r.get('paso')}: {r.get('error')}" if r["estado"] == "fallido" else ""
+        print(f"{r['mes']}  {r['estado']:<9} total={r.get('total', '-')}s  {detalle}")
+    return 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="comando", required=True)
+    s = sub.add_parser("simular")
+    s.add_argument("--desde", type=int, default=202001)
+    s.add_argument("--hasta", type=int, default=202006)
+    s.add_argument("--origen", type=Path, default=SIMULADOS_DEFAULT)
+    r = sub.add_parser("reset")
+    r.add_argument("--si", action="store_true", help="no pedir confirmación")
+    rp = sub.add_parser("reprocesar")
+    rp.add_argument("--mes", type=int, required=True)
+    sub.add_parser("estado")
+    args = p.parse_args(argv)
+    al = almacenes_desde_entorno()
+    if args.comando == "simular":
+        return simular(al, args.desde, args.hasta, args.origen)
+    if args.comando == "reset":
+        if not args.si and input(f"¿Borrar todo lo de 2020 en {al.datos.raiz}? [s/N] ").lower() != "s":
+            return 1
+        return reset(al)
+    if args.comando == "reprocesar":
+        return reprocesar(al, args.mes)
+    return estado(al)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
