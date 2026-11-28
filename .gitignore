@@ -45,3 +45,6 @@ logs/
 # Carpetas del pipeline productivo (los CSV mensuales de entrada y salida)
 input/
 output/
+
+# Espacio de trabajo de los agentes (superpowers)
+.superpowers/
