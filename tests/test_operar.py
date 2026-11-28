@@ -53,3 +53,27 @@ def test_reprocesar(entorno):
     procesar_mes(202001, mundo.al, mundo.cfg, mundo.tmp)
     assert operar.main(["reprocesar", "--mes", "202001"]) == 0
     assert ledger.meses_ok(mundo.al.datos) == [202001]
+
+
+def test_simular_frena_si_un_mes_queda_en_curso(entorno, tmp_path, capsys):
+    """I2: si 202001 quedó en_curso, simular no sigue con 202002 (que fallaría por secuencia)."""
+    mundo = entorno
+    origen = tmp_path / "sim"
+    origen.mkdir()
+    for m in (202001, 202002):
+        (origen / f"{m}.csv").write_bytes(mundo.al.entrada.leer_bytes(f"input/{m}.csv"))
+    ledger.reclamar(mundo.al.datos, 202001, "input/202001.csv")
+    assert operar.main(["simular", "--desde", "202001", "--hasta", "202002", "--origen", str(origen)]) == 1
+    assert not mundo.al.datos.existe("ledger/202002.json")
+    operar.main(["estado"])
+    salida = capsys.readouterr().out
+    assert "en_curso" in salida and "inicio=" in salida and "reprocesar" in salida
+
+
+def test_main_sin_archivo_deja_traceback(entorno, capfd):
+    """I3: main sale con 1 y deja el error en el log (en Cloud Run es lo único que se ve)."""
+    from pipeline.produccion import main
+    entorno.al.entrada.borrar("input/202001.csv")
+    assert main(["202001"]) == 1
+    salida = capfd.readouterr()
+    assert "FileNotFoundError" in salida.out + salida.err

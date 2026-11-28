@@ -48,7 +48,13 @@ def simular(al: Almacenes, desde: int, hasta: int, origen: Path) -> int:
     mes = verificar_mes_produccion(desde)
     while mes <= hasta:
         al.entrada.subir(Path(origen) / f"{mes}.csv", f"input/{mes}.csv")
-        print(f"[{mes}] subido; estado: {_procesar_local(al, mes)}", flush=True)
+        resultado = _procesar_local(al, mes)
+        print(f"[{mes}] subido; estado: {resultado}", flush=True)
+        if resultado not in ("ok", "ya_procesado"):
+            # Seguir con m+1 fallaría por secuencia y ensuciaría otro mes: se frena acá.
+            print(f"[{mes}] frenado: el mes no está ok. Mirá `make estado` y, si corresponde, "
+                  f"`make reprocesar MES={mes}`", flush=True)
+            return 1
         mes = sumar_meses(mes, 1)
     return 0
 
@@ -93,7 +99,12 @@ def estado(al: Almacenes) -> int:
     if not filas:
         print("ningún mes procesado todavía (la historia termina en 201912)")
     for r in filas:
-        detalle = f"falló en {r.get('paso')}: {r.get('error')}" if r["estado"] == "fallido" else ""
+        detalle = ""
+        if r["estado"] == "fallido":
+            detalle = f"falló en {r.get('paso')}: {r.get('error')}"
+        elif r["estado"] == "en_curso":
+            # Un job muerto (timeout, OOM, kill) no llega a marcar nada: queda en_curso.
+            detalle = f"inicio={r.get('inicio')} — si no avanza: make reprocesar MES={r['mes']}"
         print(f"{r['mes']}  {r['estado']:<9} total={r.get('total', '-')}s  {detalle}")
     return 0
 

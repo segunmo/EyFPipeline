@@ -18,6 +18,7 @@ import json
 import sys
 import tempfile
 import time
+import traceback
 from datetime import datetime, timezone
 from itertools import combinations
 from pathlib import Path
@@ -90,12 +91,18 @@ def _agregar_historia(ctx):
 
 
 def _reconstruir_clase(ctx):
-    """Con el mes m ya se sabe BAJA_1 de m−1 y la clase completa de m−2."""
+    """Con el mes m ya se sabe BAJA_1 de m−1 y la clase completa de m−2.
+
+    El "último mes conocido" es el último de la historia, no m: si se reprocesa un mes del
+    medio (202003 con 202006 ya procesado), la clase de 202001–202003 se calcula con todo lo
+    que hay, y no vuelve atrás a "solo BAJA_1" (eso borraba resultados del reporte).
+    """
     m, al = ctx["mes"], ctx["al"]
-    meses = [sumar_meses(m, -2), sumar_meses(m, -1), m]
-    claves = pd.concat([_leer_parquet(al.datos, _historia(x))[[config.ID, config.MES]] for x in meses])
-    clase = clase_ternaria(claves, ultimo_mes=m)
-    for x in meses:
+    ultimo = max(int(r.split("foto_mes=")[1][:6]) for r in al.datos.listar("historia/reparado/"))
+    a_leer = [x for x in (sumar_meses(m, k) for k in range(-2, 3)) if x <= ultimo]
+    claves = pd.concat([_leer_parquet(al.datos, _historia(x))[[config.ID, config.MES]] for x in a_leer])
+    clase = clase_ternaria(claves, ultimo_mes=ultimo)
+    for x in (sumar_meses(m, -2), sumar_meses(m, -1), m):
         _escribir_parquet(al.datos, _historia(x, "clase"), clase[clase[config.MES] == x])
 
 
@@ -205,7 +212,7 @@ def _tabla_reparaciones(al: Almacenes) -> pd.DataFrame:
 
 def _reporte(ctx):
     al = ctx["al"]
-    actual = {"mes": ctx["mes"], "segundos": dict(ctx["segundos"]), "total": _total(ctx)}
+    actual = {"mes": ctx["mes"], "segundos": dict(ctx["segundos"]), "total": _total(ctx)["total"]}
     tablas = {"corridas": _tabla_corridas(al, actual),
               "reparaciones": _tabla_reparaciones(al),
               "drift": _leer_todo(al.datos, "metricas/drift/"),
@@ -223,20 +230,42 @@ PASOS = [("validar_entrada", _validar_entrada), ("reparar", _reparar),
          ("madurar", _madurar), ("reporte", _reporte)]
 
 
-def _total(ctx) -> float:
-    """Segundos desde que se subió el archivo (lo que cuenta para el límite de 5 min)."""
-    return round((datetime.now(timezone.utc) - ctx["subido"]).total_seconds(), 1)
+# Si el job arranca más de esto después de la subida, no lo disparó la subida (es un
+# reprocesar, o se lanzó a mano): la espera no cuenta para el límite de 5 min.
+MAX_ESPERA_EVENTO = 120
+
+
+def _total(ctx) -> dict:
+    """Tiempos del mes. `total` es lo que cuenta para el límite de 5 min (ADR 0005).
+
+    - espera: de la subida del archivo al arranque del job (evento + cola + arranque).
+    - job: del arranque del job a ahora.
+    - total: espera + job cuando el job vino del evento de la subida; solo job si no (si no,
+      reprocesar un mes un día después marcaría 86.400 s).
+    """
+    ahora = datetime.now(timezone.utc)
+    espera = (ctx["inicio_job"] - ctx["subido"]).total_seconds()
+    job = (ahora - ctx["inicio_job"]).total_seconds()
+    total = job + espera if espera <= MAX_ESPERA_EVENTO else job
+    return {"total": round(total, 1), "espera": round(espera, 1), "job": round(job, 1)}
 
 
 def procesar_mes(mes: int, al: Almacenes, cfg: ConfigProduccion, trabajo: Path) -> dict:
     objeto = f"input/{mes}.csv"
     if not al.entrada.existe(objeto):
         raise FileNotFoundError(f"no está {objeto} en {al.entrada.raiz}")
+    inicio_job = datetime.now(timezone.utc)
     if not ledger.reclamar(al.datos, mes, objeto):
-        print(f"[{mes}] ya procesado (o en curso): no se hace nada", flush=True)
-        return {"estado": "ya_procesado"}
+        # Ya hay registro: ok (no se hace nada) o quedó colgado/fallido de antes. Se informa el
+        # estado real para que el operador sepa si tiene que reprocesar.
+        registro = ledger.leer(al.datos, mes)
+        estado = "ya_procesado" if registro["estado"] == "ok" else registro["estado"]
+        consejo = "" if estado == "ya_procesado" else f" (si no avanza: make reprocesar MES={mes})"
+        print(f"[{mes}] ledger en estado {registro['estado']} desde {registro.get('inicio')}: "
+              f"no se hace nada{consejo}", flush=True)
+        return {"estado": estado}
     ctx = {"mes": mes, "al": al, "cfg": cfg, "objeto": objeto, "trabajo": Path(trabajo) / str(mes),
-           "subido": al.entrada.creado(objeto), "segundos": {}}
+           "subido": al.entrada.creado(objeto), "inicio_job": inicio_job, "segundos": {}}
     ctx["trabajo"].mkdir(parents=True, exist_ok=True)
     paso = "inicio"
     try:
@@ -245,17 +274,18 @@ def procesar_mes(mes: int, al: Almacenes, cfg: ConfigProduccion, trabajo: Path) 
             funcion(ctx)
             ctx["segundos"][paso] = round(time.perf_counter() - t0, 2)
             print(f"[{mes}] {paso} {ctx['segundos'][paso]}s", flush=True)
-    except Exception as e:
+    except BaseException as e:  # también Ctrl-C: un mes nunca queda en_curso por una falla de Python
         ledger.marcar(al.datos, mes, "fallido", paso=paso, error=repr(e), segundos=ctx["segundos"])
         print(f"[{mes}] FALLÓ en {paso}: {e!r}", flush=True)
         raise
-    total = _total(ctx)
-    corrida = {"mes": mes, "segundos": ctx["segundos"], "total": total}
+    tiempos = _total(ctx)
+    total = tiempos["total"]
+    corrida = {"mes": mes, "segundos": ctx["segundos"]} | tiempos
     sello = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     al.datos.escribir_bytes(f"corridas/{mes}/{sello}.json", json.dumps(corrida).encode())
-    ledger.marcar(al.datos, mes, "ok", total=total, segundos=ctx["segundos"])
-    print(f"[{mes}] ok en {total}s desde la subida", flush=True)
-    return {"estado": "ok", "segundos": ctx["segundos"], "total": total}
+    ledger.marcar(al.datos, mes, "ok", segundos=ctx["segundos"], **tiempos)
+    print(f"[{mes}] ok en {total}s (espera {tiempos['espera']}s, job {tiempos['job']}s)", flush=True)
+    return {"estado": "ok", "segundos": ctx["segundos"]} | tiempos
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -269,6 +299,7 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory() as trabajo:
             procesar_mes(mes, almacenes_desde_entorno(), leer_config(), Path(trabajo))
     except Exception:
+        traceback.print_exc()  # en Cloud Run el log es lo único que queda: siempre con el stack
         return 1
     return 0
 

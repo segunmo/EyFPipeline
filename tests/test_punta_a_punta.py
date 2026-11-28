@@ -71,3 +71,45 @@ def test_reprocesar_un_mes_del_medio(mundo):
     _correr(mundo, 202001, 202002, 202003)
     ledger.liberar(mundo.al.datos, 202002)
     assert _correr(mundo, 202002)[0]["estado"] == "ok"   # alcanza con que 202001 esté ok
+
+
+def test_reprocesar_del_medio_no_borra_la_clase_madura(mundo):
+    """I1: reprocesar 202002 con 202003 ya procesado no puede "desmadurar" 202001."""
+    from pipeline import ledger
+    _correr(mundo, 202001, 202002, 202003)
+    ledger.liberar(mundo.al.datos, 202002)
+    _correr(mundo, 202002)
+    maduras = pd.read_csv(mundo.ruta_reporte("maduras.csv"))
+    assert set(maduras["foto_mes"]) == {202001}
+
+
+def test_falla_por_interrupcion_marca_fallido(mundo, monkeypatch):
+    """I2: un Ctrl-C (KeyboardInterrupt no es Exception) no puede dejar el mes en_curso."""
+    import pipeline.produccion as produccion
+
+    def cortar(ctx):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(produccion, "PASOS", [("features", cortar)])
+    with pytest.raises(KeyboardInterrupt):
+        _correr(mundo, 202001)
+    assert json.loads(mundo.al.datos.leer_bytes("ledger/202001.json"))["estado"] == "fallido"
+
+
+def test_mes_en_curso_se_informa_como_tal(mundo):
+    """I2: un ledger en_curso (job muerto) no se reporta como ya procesado."""
+    from pipeline import ledger
+    ledger.reclamar(mundo.al.datos, 202001, "input/202001.csv")
+    assert _correr(mundo, 202001)[0]["estado"] == "en_curso"
+
+
+def test_reprocesar_no_cuenta_el_tiempo_desde_la_subida_vieja(mundo):
+    """I4: el total de un mes reprocesado mide el job, no el día que pasó desde la subida."""
+    import os
+    import time
+    from pipeline import ledger
+    ruta = mundo.raiz / "entrada" / "input" / "202001.csv"
+    ayer = time.time() - 86_400
+    os.utime(ruta, (ayer, ayer))
+    resultado = _correr(mundo, 202001)[0]
+    assert resultado["total"] < 300 and resultado["espera"] > 80_000
+    ledger.liberar(mundo.al.datos, 202001)

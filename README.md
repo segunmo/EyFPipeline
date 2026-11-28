@@ -48,6 +48,8 @@ Qué mirar: la salida de cada mes está en `work/local/salidas/output/churn_<yyy
 
 Para correr un mes a mano: `.venv/bin/python -m pipeline.produccion 202001`. El archivo tiene que estar en `work/local/entrada/input/202001.csv`. Cada mes se procesa una sola vez: si ya está `ok`, no hace nada.
 
+Si un mes quedó `fallido`, o `en_curso` y no avanza (el proceso murió: Ctrl-C, timeout, falta de memoria), `make estado` lo muestra con su hora de inicio y `make reprocesar MES=<yyyymm>` lo vuelve a correr. `make simular` frena en el primer mes que no termina `ok`. El tiempo de un mes reprocesado mide solo el job, no el tiempo desde la subida original.
+
 ## Reglas para quienes contribuyen
 - Nunca commitear datos, modelos, credenciales de GCP ni tokens: el repo es público.
 - Un experimento = un archivo de configuración que cambia una sola cosa respecto del baseline.
