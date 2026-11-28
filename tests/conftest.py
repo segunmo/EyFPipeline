@@ -5,6 +5,7 @@ columnas reales (de esquema_entrada.csv) para que el FE y la siembra vean lo mis
 producción, pero con pocos clientes y valores al azar con semilla fija.
 """
 import gzip
+import io
 
 import numpy as np
 import pandas as pd
@@ -73,3 +74,102 @@ def entrenar_modelo_chico(X: pd.DataFrame, y, semilla: int, destino) -> "Path":
     ruta = destino / f"modelo_test_seed_{semilla}.txt"
     modelo.save_model(str(ruta))
     return ruta
+
+
+# --- El "mundo" de punta a punta ---------------------------------------------
+
+class Mundo:
+    """2019 sembrado (sintético) + un LightGBM chico publicado + input/ de 202001–202003.
+
+    El modelo se entrena sobre las features reales del FE (mismas columnas que el baseline,
+    DESVÍO D5 incluido), con una etiqueta al azar: no importa que prediga bien, importa que
+    la tubería sea la de producción.
+    """
+    MESES_INPUT = (202001, 202002, 202003)
+
+    def __init__(self, raiz):
+        import duckdb
+
+        from comun.catalogo import Manifiesto, publicar_modelo
+        from comun.features import FE_VERSION, calcular_features
+        from comun.huellas import huella_archivo
+        from pipeline.config_produccion import ConfigProduccion, Estrategia
+        from pipeline.sembrar import sembrar_historia
+
+        self.raiz = raiz
+        self.tmp = raiz / "trabajo"
+        self.al = Almacenes(*(Almacen(str(raiz / n)) for n in ("entrada", "datos", "modelos", "salidas")))
+        self.crudo = crudo_df(desde=201910)
+        ruta_crudo = raiz / "crudo.csv.gz"
+        with gzip.open(ruta_crudo, "wt") as f:
+            self.crudo.to_csv(f, index=False)
+        sembrar_historia(ruta_crudo, self.al)
+
+        con = duckdb.connect()
+        rutas = [self.al.datos.bajar(f"historia/reparado/foto_mes={m}/data.parquet", raiz / f"h{m}.parquet")
+                 for m in (201910, 201911, 201912)]
+        lista = ", ".join(f"'{r.as_posix()}'" for r in rutas)
+        con.execute(f"CREATE VIEW historia AS SELECT * FROM read_parquet([{lista}], union_by_name=true)")
+        X = calcular_features(con, "historia", [201912])
+        con.close()
+        y = np.random.default_rng(config.SEMILLA).integers(0, 2, size=len(X))
+        semillas = config.SEMILLAS_FINALES[:2]
+        (raiz / "modelo").mkdir()
+        archivos = {r.name: r for r in (entrenar_modelo_chico(X, y, s, raiz / "modelo") for s in semillas)}
+        publicar_modelo(self.al.modelos, Manifiesto(
+            modelo_id="baseline_lgbm", version="v1", fe_version=FE_VERSION, meses_ajuste=[201912],
+            semillas=semillas, features=list(X.columns),
+            archivos={n: huella_archivo(r) for n, r in archivos.items()}, params={},
+            commit="test", creado="test"), archivos)
+
+        corte = {"tipo": "top_n", "n": 20}
+        self.cfg = ConfigProduccion(campeona="baseline_6s", estrategias={
+            "baseline_6s": Estrategia("baseline_6s", "promedio_lgbm", ["baseline_lgbm@v1"], corte, {}),
+            "baseline_1s": Estrategia("baseline_1s", "promedio_lgbm", ["baseline_lgbm@v1"], corte,
+                                      {"semillas": [semillas[0]]})})
+        for m in self.MESES_INPUT:
+            self.escribir_csv(m, self.entrada(m))
+
+    def entrada(self, mes) -> pd.DataFrame:
+        return self.crudo[self.crudo[config.MES] == mes].reset_index(drop=True)
+
+    def escribir_csv(self, mes, df):
+        self.al.entrada.escribir_bytes(f"input/{mes}.csv", df.to_csv(index=False).encode())
+
+    def filas_entrada(self, mes) -> int:
+        return len(pd.read_csv(io.BytesIO(self.al.entrada.leer_bytes(f"input/{mes}.csv"))))
+
+    def ruta_salida(self, mes):
+        return self.raiz / "salidas" / "output" / f"churn_{mes}.csv"
+
+    def ruta_reporte(self, nombre):
+        return self.raiz / "salidas" / "reporte" / nombre
+
+    def meses_en(self, prefijo) -> list[int]:
+        return sorted({int(r.split("foto_mes=")[1][:6]) for r in self.al.datos.listar(prefijo)})
+
+    def huellas(self) -> dict[str, str]:
+        """sha256 de todo lo que una corrida repetida NO debería tocar."""
+        from comun.huellas import huella_archivo
+        resultado = {}
+        for nombre, prefijos in (("salidas", ["output/"]), ("datos", ["scores/", "historia/"])):
+            almacen = getattr(self.al, nombre)
+            for p in prefijos:
+                for rel in almacen.listar(p):
+                    resultado[f"{nombre}/{rel}"] = huella_archivo(self.raiz / nombre / rel)
+        return resultado
+
+    def romper_un_byte_del_modelo(self):
+        rel = next(r for r in self.al.modelos.listar("catalogo/") if r.endswith(".txt"))
+        datos = bytearray(self.al.modelos.leer_bytes(rel))
+        datos[-2] ^= 1
+        self.al.modelos.escribir_bytes(rel, bytes(datos))
+
+    def romper_csv(self, mes, quitar, cero, agregar):
+        df = self.entrada(mes).drop(columns=[quitar]).assign(**{cero: 0, agregar: 1})
+        self.escribir_csv(mes, df)
+
+
+@pytest.fixture
+def mundo(tmp_path):
+    return Mundo(tmp_path)
