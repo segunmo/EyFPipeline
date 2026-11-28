@@ -45,16 +45,22 @@ NUMERIC_TYPES = {'TINYINT', 'SMALLINT', 'INTEGER', 'BIGINT', 'HUGEINT',
                  'FLOAT', 'DOUBLE', 'REAL'}
 
 
-def opciones_csv() -> str:
+def opciones_csv(tipos: dict[str, str] | None = None) -> str:
     """Opciones de read_csv del FE original (import_and_validate), sin el tipo de la clase.
 
     La siembra y la entrada mensual leen con esto para que los tipos sean los del equipo.
-    sample_size=-1 infiere el tipo mirando TODO el archivo (más lento, pero no adivina).
-    Sobre el crudo .gz completo reproduce esquema_entrada.csv columna por columna.
+    Sin `tipos`: sample_size=-1 infiere el tipo mirando TODO el archivo (más lento, pero no
+    adivina); sobre el crudo .gz completo reproduce esquema_entrada.csv columna por columna.
+    Con `tipos` (columna → tipo DuckDB): se fijan todos y no se infiere nada. La siembra lo
+    usa para no escanear el .gz dos veces y para que un mes suelto no cambie un tipo.
     """
-    return ("header=true, delim=',', sample_size=-1, "
-            "auto_type_candidates=['BIGINT', 'DOUBLE', 'VARCHAR'], "
-            "types={'numero_de_cliente': 'BIGINT', 'foto_mes': 'INTEGER'}, "
+    if tipos is None:
+        tipos = {'numero_de_cliente': 'BIGINT', 'foto_mes': 'INTEGER'}
+        muestreo = "sample_size=-1, auto_type_candidates=['BIGINT', 'DOUBLE', 'VARCHAR'], "
+    else:
+        muestreo = ""
+    literal = "{" + ", ".join(f"'{c}': '{t}'" for c, t in tipos.items()) + "}"
+    return (f"header=true, delim=',', {muestreo}types={literal}, "
             "nullstr=['', 'NA', 'NaN', 'nan', 'NULL', 'null'], ignore_errors=false")
 
 

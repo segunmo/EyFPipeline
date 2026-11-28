@@ -19,6 +19,9 @@ RESULTADOS = RAIZ / "resultados"
 PARQUET_FE = DATA / "features" / "competencia_02_202006_fe.parquet"
 MODELOS_BASELINE = DATA / "modelos_baseline_equipo"
 MANIFIESTO_BASELINE = RAIZ / "referencia" / "modelos_baseline_equipo_manifiesto.csv"
+# Tipos de columna que vio el FE del equipo: la siembra los fija en vez de inferirlos.
+ESQUEMA_ENTRADA = RAIZ / "referencia" / "fe_duckdb" / "reportes_corrida" / "esquema_entrada.csv"
+CRUDO = DATA / "competencia_02_crudo.csv.gz"
 
 # --- Columnas ----------------------------------------------------------------
 ID = "numero_de_cliente"
