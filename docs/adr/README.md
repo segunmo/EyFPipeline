@@ -22,6 +22,7 @@ Diseño de origen: [`docs/superpowers/specs/2026-11-26-pipeline-arquitectura-des
 | [0013](0013-proyecto-gcp-personal-en-us-central1.md) | Proyecto GCP personal en `us-central1`; los tres integrantes como owners; los tutores sin acceso | Aceptado |
 | [0014](0014-el-reporte-es-un-html-estatico.md) | El reporte es un HTML estático y CSV en un bucket privado | Aceptado |
 | [0015](0015-la-imagen-se-construye-con-cloud.md) | La imagen se construye con Cloud Build (linux/amd64) | Aceptado |
+| [0016](0016-duckdb-lee-archivos-locales.md) | DuckDB lee archivos locales: el job baja de GCS lo que necesita | Aceptado |
 
 ## Plantilla
 
