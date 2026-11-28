@@ -40,7 +40,8 @@ levantar: chequear  ## CREA todo: bootstrap, registry, imagen, resto, siembra y 
 	$(MAKE) sembrar-nube publicar-baseline-nube
 
 imagen-build:       ## construye y publica la imagen con Cloud Build (linux/amd64, ADR 0015)
-	gcloud builds submit --tag $(call out,imagen) .
+	gcloud builds submit --region $(call out,region) --config cloudbuild.yaml \
+	  --substitutions=_IMAGEN=$(call out,imagen),_SA_BUILD=$(call out,sa_build) .
 
 imagen: imagen-build  ## imagen nueva + el job pasa a usarla (Cloud Run fija la imagen al desplegar)
 	gcloud run jobs update $(call out,job) --region $(call out,region) --image $(call out,imagen)

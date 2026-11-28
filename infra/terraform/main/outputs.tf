@@ -6,3 +6,4 @@ output "imagen" { value = local.imagen }
 output "job" { value = google_cloud_run_v2_job.produccion.name }
 output "region" { value = var.region }
 output "sa_fabrica" { value = google_service_account.fabrica.email }
+output "sa_build" { value = google_service_account.build.email }

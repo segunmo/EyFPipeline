@@ -55,3 +55,4 @@ output/
 .terraform/
 terraform.tfvars
 infra/batch/*.json
+*.tfplan

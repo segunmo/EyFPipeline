@@ -95,3 +95,31 @@ resource "google_project_iam_member" "integrantes" {
   role     = "roles/owner"
   member   = "user:${each.value}"
 }
+
+# --- Cloud Build: construye la imagen (ADR 0015) ---
+# En proyectos nuevos Cloud Build corre con la cuenta de Compute por defecto, que nace sin
+# permisos. Se usa una propia con lo justo: leer el código subido, escribir la imagen y loguear.
+resource "google_service_account" "build" {
+  account_id   = "sa-build"
+  display_name = "Cloud Build (imagen del pipeline)"
+}
+
+# El bucket donde `gcloud builds submit` deja el código lo crea gcloud, no Terraform.
+resource "google_storage_bucket_iam_member" "build_lee_fuente" {
+  bucket = "${var.proyecto}_cloudbuild"
+  role   = "roles/storage.objectViewer"
+  member = google_service_account.build.member
+}
+
+resource "google_artifact_registry_repository_iam_member" "build_escribe_imagen" {
+  location   = google_artifact_registry_repository.pipeline.location
+  repository = google_artifact_registry_repository.pipeline.name
+  role       = "roles/artifactregistry.writer"
+  member     = google_service_account.build.member
+}
+
+resource "google_project_iam_member" "build_logs" {
+  project = var.proyecto
+  role    = "roles/logging.logWriter"
+  member  = google_service_account.build.member
+}
