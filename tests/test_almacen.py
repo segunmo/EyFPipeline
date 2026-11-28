@@ -1,0 +1,61 @@
+"""Tests del Almacen (backend local; el de GCS no se prueba sin GCP)."""
+from datetime import timezone
+
+from comun.almacen import Almacen, almacenes_desde_entorno
+
+
+def test_escribir_si_no_existe_es_una_sola_vez(tmp_path):
+    a = Almacen(str(tmp_path))
+    assert a.escribir_si_no_existe("ledger/202001.json", b"1") is True
+    assert a.escribir_si_no_existe("ledger/202001.json", b"2") is False
+    assert a.leer_bytes("ledger/202001.json") == b"1"
+
+
+def test_listar_y_borrar_prefijo(tmp_path):
+    a = Almacen(str(tmp_path))
+    for r in ["h/foto_mes=202001/data.parquet", "h/foto_mes=201912/data.parquet", "x/y"]:
+        a.escribir_bytes(r, b"z")
+    assert a.listar("h/") == ["h/foto_mes=201912/data.parquet", "h/foto_mes=202001/data.parquet"]
+    assert a.borrar_prefijo("h/") == 2 and a.listar("h/") == []
+
+
+def test_almacenes_desde_entorno_usa_work_local(monkeypatch):
+    for v in ["EYF_ENTRADA", "EYF_DATOS", "EYF_MODELOS", "EYF_SALIDAS"]:
+        monkeypatch.delenv(v, raising=False)
+    al = almacenes_desde_entorno()
+    assert al.datos.raiz.endswith("work/local/datos")
+
+
+def test_almacenes_desde_entorno_respeta_variables(monkeypatch, tmp_path):
+    monkeypatch.setenv("EYF_MODELOS", str(tmp_path))
+    assert almacenes_desde_entorno().modelos.raiz == str(tmp_path)
+
+
+def test_existe_borrar_y_leer(tmp_path):
+    a = Almacen(str(tmp_path))
+    assert not a.existe("a/b")
+    a.escribir_bytes("a/b", b"1")
+    a.escribir_bytes("a/b", b"2")  # sobrescribe
+    assert a.existe("a/b") and a.leer_bytes("a/b") == b"2"
+    a.borrar("a/b")
+    a.borrar("a/b")  # no falla si no existe
+    assert not a.existe("a/b")
+
+
+def test_listar_no_incluye_temporales_ni_prefijo_ajeno(tmp_path):
+    a = Almacen(str(tmp_path))
+    a.escribir_bytes("h/1", b"z")
+    a.escribir_bytes("hh/2", b"z")
+    assert a.listar("h/") == ["h/1"]
+    assert a.listar("no_existe/") == []
+
+
+def test_bajar_subir_y_creado(tmp_path):
+    a = Almacen(str(tmp_path / "raiz"))
+    origen = tmp_path / "o.bin"
+    origen.write_bytes(b"xyz")
+    a.subir(origen, "d/o.bin")
+    destino = a.bajar("d/o.bin", tmp_path / "tmp" / "copia.bin")
+    assert destino.read_bytes() == b"xyz"
+    c = a.creado("d/o.bin")
+    assert c.tzinfo is not None and c.utcoffset() == timezone.utc.utcoffset(None)
