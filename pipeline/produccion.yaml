@@ -1,0 +1,7 @@
+# Estrategias que corre producción cada mes (ADR 0010, 0011).
+# La campeona define la salida (churn_<mes>.csv); las demás se comparan en el reporte.
+# Cambiar la campeona, el corte o sumar una estrategia = editar este archivo + make imagen.
+campeona: baseline_6s
+estrategias:
+  baseline_6s: {modulo: promedio_lgbm, modelos: [baseline_lgbm@v1], corte: {tipo: top_n, n: 4500}}
+  baseline_1s: {modulo: promedio_lgbm, modelos: [baseline_lgbm@v1], semillas: [1977], corte: {tipo: top_n, n: 4500}}

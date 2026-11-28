@@ -59,3 +59,17 @@ def crudo_sintetico(tmp_path):
 def almacenes_tmp(tmp_path):
     raiz = tmp_path / "almacenes"
     return Almacenes(*(Almacen(str(raiz / n)) for n in ("entrada", "datos", "modelos", "salidas")))
+
+
+def entrenar_modelo_chico(X: pd.DataFrame, y, semilla: int, destino) -> "Path":
+    """Un LightGBM mínimo y determinista, guardado como `modelo_test_seed_<s>.txt`.
+
+    Los nombres siguen el patrón `*seed_<s>.txt` que promedio_lgbm usa para elegir semillas.
+    """
+    import lightgbm as lgb
+    params = dict(objective="binary", num_leaves=4, min_data_in_leaf=5, learning_rate=0.3,
+                  seed=semilla, deterministic=True, force_row_wise=True, verbose=-1, num_threads=1)
+    modelo = lgb.train(params, lgb.Dataset(X, label=y), num_boost_round=10)
+    ruta = destino / f"modelo_test_seed_{semilla}.txt"
+    modelo.save_model(str(ruta))
+    return ruta

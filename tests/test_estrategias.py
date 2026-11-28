@@ -1,0 +1,84 @@
+"""Estrategias, corte top-N y produccion.yaml (Task 8)."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from comun import config
+from comun.catalogo import Manifiesto
+from comun.huellas import huella_archivo
+from pipeline.config_produccion import leer_config
+from pipeline.estrategias import cargar_estrategia, cortar
+from tests.conftest import entrenar_modelo_chico
+
+
+def test_top_n_con_empates():
+    p = np.array([0.9, 0.5, 0.5, 0.5, 0.1])
+    assert cortar(p, {"tipo": "top_n", "n": 2}).tolist() == [1, 1, 0, 0, 0]
+
+
+def test_top_n_mayor_que_filas():
+    assert cortar(np.array([0.2, 0.1]), {"tipo": "top_n", "n": 4500}).sum() == 2
+
+
+def test_top_n_exacto():
+    p = np.random.default_rng(config.SEMILLA).random(10_000)
+    enviar = cortar(p, {"tipo": "top_n", "n": 4500})
+    assert enviar.sum() == 4500 and enviar.dtype == np.int8
+    assert p[enviar == 1].min() >= p[enviar == 0].max()
+
+
+def test_corte_desconocido():
+    with pytest.raises(ValueError):
+        cortar(np.array([0.1]), {"tipo": "umbral", "valor": 0.5})
+
+
+def test_config_real():
+    c = leer_config()
+    assert c.campeona == "baseline_6s"
+    assert set(c.estrategias) == {"baseline_6s", "baseline_1s"}
+    assert c.estrategias["baseline_1s"].params["semillas"] == [1977]
+    assert c.estrategias["baseline_6s"].corte == {"tipo": "top_n", "n": 4500}
+    assert c.estrategias["baseline_6s"].modelos == ["baseline_lgbm@v1"]
+
+
+def test_config_campeona_inexistente(tmp_path):
+    ruta = tmp_path / "p.yaml"
+    ruta.write_text("campeona: otra\nestrategias:\n  a: {modulo: promedio_lgbm, modelos: [x@v1], "
+                    "corte: {tipo: top_n, n: 1}}\n")
+    with pytest.raises(ValueError, match="campeona"):
+        leer_config(ruta)
+
+
+@pytest.fixture
+def modelo_chico_2_semillas(tmp_path):
+    rng = np.random.default_rng(config.SEMILLA)
+    X = pd.DataFrame({"a": rng.normal(size=400), "b": rng.normal(size=400)})
+    y = (X["a"] + rng.normal(scale=0.5, size=400) > 0).astype(int)
+    rutas = {r.name: r for r in (entrenar_modelo_chico(X, y, s, tmp_path) for s in (1977, 1978))}
+    m = Manifiesto(modelo_id="chico", version="v1", fe_version="x", meses_ajuste=[201903],
+                   semillas=[1977, 1978], features=["a", "b"],
+                   archivos={n: huella_archivo(r) for n, r in rutas.items()}, params={},
+                   commit="x", creado="x")
+    return {"chico@v1": (m, rutas)}, X
+
+
+def test_promedio_lgbm_filtra_semillas(modelo_chico_2_semillas):
+    artefactos, X = modelo_chico_2_semillas
+    estrategia = cargar_estrategia("promedio_lgbm")
+    p_todas = estrategia.puntuar(X, artefactos, {})
+    p_una = estrategia.puntuar(X, artefactos, {"semillas": [1977]})
+    p_otra = estrategia.puntuar(X, artefactos, {"semillas": [1978]})
+    np.testing.assert_allclose(p_todas, (p_una + p_otra) / 2)
+    assert p_todas.shape == (len(X),) and ((p_todas > 0) & (p_todas < 1)).all()
+
+
+def test_promedio_lgbm_falta_columna(modelo_chico_2_semillas):
+    artefactos, X = modelo_chico_2_semillas
+    with pytest.raises(KeyError, match="b"):
+        cargar_estrategia("promedio_lgbm").puntuar(X.drop(columns="b"), artefactos, {})
+
+
+def test_promedio_lgbm_semilla_inexistente(modelo_chico_2_semillas):
+    artefactos, X = modelo_chico_2_semillas
+    with pytest.raises(ValueError, match="2007"):
+        cargar_estrategia("promedio_lgbm").puntuar(X, artefactos, {"semillas": [2007]})
