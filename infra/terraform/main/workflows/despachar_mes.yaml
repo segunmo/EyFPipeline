@@ -14,7 +14,7 @@ main:
               - avisar:
                   call: sys.log
                   args:
-                    text: ${"ignorado (no es input/<yyyymm>.csv): " + nombre}
+                    text: '${"ignorado (no es input/<yyyymm>.csv): " + nombre}'
                     severity: WARNING
               - terminar:
                   return: ${"ignorado " + nombre}
@@ -39,7 +39,7 @@ main:
             - avisar_falla:
                 call: sys.log
                 args:
-                  text: ${"el job falló para " + mes + ": " + json.encode_to_string(e)}
+                  text: '${"el job falló para " + mes + ": " + json.encode_to_string(e)}'
                   severity: ERROR
             - fallar:
                 raise: ${e}
