@@ -1,0 +1,109 @@
+"""Drift (PSI), métricas de meses con clase madura y reporte acumulativo (Tasks 9 y 10)."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from comun import config
+from pipeline.drift import psi, tabla_drift
+from pipeline.madurar import metricas_maduras
+from pipeline.reporte import generar_reporte
+
+
+# --- drift -------------------------------------------------------------------
+
+def test_psi_igual_es_cero():
+    x = np.random.default_rng(config.SEMILLA).normal(size=5000)
+    assert psi(x, x) == pytest.approx(0, abs=1e-9)
+
+
+def test_psi_corrido_es_grande():
+    rng = np.random.default_rng(config.SEMILLA)
+    assert psi(rng.normal(size=5000), rng.normal(1, 1, size=5000)) > 0.25
+
+
+def test_psi_cuenta_los_nulos():
+    rng = np.random.default_rng(config.SEMILLA)
+    x = rng.normal(size=5000)
+    y = x.copy()
+    y[:2500] = np.nan  # mitad nula: la distribución cambió aunque los valores no
+    assert psi(x, y) > 0.25
+
+
+def test_psi_columna_constante():
+    assert psi(np.zeros(100), np.zeros(100)) == pytest.approx(0, abs=1e-9)
+
+
+def test_tabla_drift_ordenada():
+    rng = np.random.default_rng(config.SEMILLA)
+    ref = pd.DataFrame({"a": rng.normal(size=1000), "b": rng.normal(size=1000)})
+    act = pd.DataFrame({"a": rng.normal(size=1000), "b": rng.normal(3, 1, size=1000)})
+    t = tabla_drift(ref, act, ["a", "b"])
+    assert list(t.columns) == ["variable", "psi", "nulos_ref", "nulos_actual"]
+    assert t["variable"].tolist() == ["b", "a"]
+
+
+# --- madurar -----------------------------------------------------------------
+
+def _scores():
+    filas = []
+    for mes in (202001, 202002):
+        for cli, p, env in [(1, 0.9, 1), (2, 0.8, 1), (3, 0.1, 0)]:
+            filas.append((mes, "s1", cli, p, env))
+    return pd.DataFrame(filas, columns=["foto_mes", "estrategia", "numero_de_cliente", "probabilidad", "enviar"])
+
+
+def test_madurar_solo_meses_completos():
+    clase = pd.DataFrame({
+        "numero_de_cliente": [1, 2, 3, 1, 2, 3], "foto_mes": [202001] * 3 + [202002] * 3,
+        "clase_ternaria": ["BAJA_2", "CONTINUA", "BAJA_1", "CONTINUA", None, None]})
+    m = metricas_maduras(_scores(), clase)
+    assert m["foto_mes"].tolist() == [202001]
+    fila = m.iloc[0]
+    assert fila["envios"] == 2
+    assert fila["ganancia_real"] == 1_072_500 - 27_500
+    assert fila["envios_optimo"] == 1 and fila["ganancia_optima"] == 1_072_500
+    assert 0 <= fila["auc"] <= 1
+
+
+def test_madurar_sin_meses():
+    clase = pd.DataFrame({"numero_de_cliente": [1], "foto_mes": [202001], "clase_ternaria": [None]})
+    m = metricas_maduras(_scores(), clase)
+    assert m.empty and "ganancia_real" in m.columns
+
+
+# --- reporte -----------------------------------------------------------------
+
+@pytest.fixture
+def tablas_minimas():
+    return {
+        "corridas": pd.DataFrame({"foto_mes": [202001, 202001], "paso": ["features", "total"],
+                                  "segundos": [10.0, 40.0]}),
+        "reparaciones": pd.DataFrame({"foto_mes": [202001], "columna": ["mcomisiones"],
+                                      "tipo": ["faltante"], "regla": ["a_nulo"]}),
+        "drift": pd.DataFrame({"foto_mes": [202001], "contra": ["201912"], "variable": ["a"], "psi": [0.3]}),
+        "scores": pd.DataFrame({"foto_mes": [202001], "estrategia": ["s1"], "p50": [0.1], "p90": [0.5],
+                                "p99": [0.9], "envios": [4500]}),
+        "solapamiento": pd.DataFrame({"foto_mes": [202001], "estrategia_a": ["s1"],
+                                      "estrategia_b": ["s2"], "jaccard_top": [0.8]}),
+        "maduras": pd.DataFrame(columns=["foto_mes", "estrategia", "envios", "ganancia_real", "auc",
+                                         "envios_optimo", "ganancia_optima"]),
+    }
+
+
+def test_reporte_secciones_y_alerta(tmp_path, tablas_minimas):
+    tablas_minimas["corridas"].loc[len(tablas_minimas["corridas"])] = [202002, "total", 301.0]
+    html = generar_reporte(tablas_minimas, tmp_path).read_text()
+    for t in ["Operación", "Datos", "Scores", "Resultados con clase", "SUPERA 5 MIN",
+              "todavía no hay meses con clase completa"]:
+        assert t in html
+    assert (tmp_path / "maduras.csv").exists() and (tmp_path / "corridas.csv").exists()
+
+
+def test_reporte_con_maduras_grafica(tmp_path, tablas_minimas):
+    tablas_minimas["maduras"] = pd.DataFrame({
+        "foto_mes": [202001, 202001], "estrategia": ["s1", "s2"], "envios": [4500, 4500],
+        "ganancia_real": [1e8, 9e7], "auc": [0.9, 0.88], "envios_optimo": [4000, 5000],
+        "ganancia_optima": [1.1e8, 9.5e7]})
+    html = generar_reporte(tablas_minimas, tmp_path).read_text()
+    assert "todavía no hay meses" not in html
+    assert html.count("data:image/png;base64,") >= 3
