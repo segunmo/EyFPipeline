@@ -10,13 +10,18 @@
   estado
       Una línea por mes: estado del ledger, tiempo total y, si falló, en qué paso.
 
-Los almacenes salen de las variables EYF_* (o de work/local). El modo nube (gs://) de
-simular y reprocesar es la parte 2 del plan.
+Los almacenes salen de las variables EYF_* (o de work/local). Si apuntan a gs:// (modo nube),
+simular solo SUBE el archivo y espera el ledger: el evento del bucket dispara el job en Cloud
+Run (ADR 0001). reprocesar lanza el job con gcloud (necesita EYF_JOB y EYF_REGION; el Makefile
+las pone desde terraform output).
 """
 import argparse
 import io
 import json
+import os
+import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -37,9 +42,24 @@ def _es_nube(al: Almacenes) -> bool:
     return any(a.raiz.startswith("gs://") for a in (al.entrada, al.datos, al.salidas))
 
 
-def _procesar_local(al: Almacenes, mes: int) -> str:
+ESPERA_MAXIMA = 1800  # el timeout del job en Cloud Run (infra/terraform/main/job.tf)
+
+
+def esperar_ledger(datos, mes: int, intervalo: float = 10, limite: float = ESPERA_MAXIMA) -> str:
+    """Espera a que el ledger del mes salga de en_curso. Devuelve ok | fallido | en_curso |
+    sin_registro (si se pasó el límite sin terminar)."""
+    inicio = time.monotonic()
+    while True:
+        estado = ledger.leer(datos, mes)["estado"] if datos.existe(f"ledger/{mes}.json") else "sin_registro"
+        if estado in ("ok", "fallido") or time.monotonic() - inicio >= limite:
+            return estado
+        time.sleep(intervalo)
+
+
+def _procesar(al: Almacenes, mes: int) -> str:
+    """Local: procesa acá mismo. Nube: el job ya lo disparó la subida; solo se espera el ledger."""
     if _es_nube(al):
-        raise NotImplementedError("modo nube: lo dispara el evento del bucket (parte 2 del plan)")
+        return esperar_ledger(al.datos, mes)
     with tempfile.TemporaryDirectory() as trabajo:
         return procesar_mes(mes, al, leer_config(), Path(trabajo))["estado"]
 
@@ -48,7 +68,7 @@ def simular(al: Almacenes, desde: int, hasta: int, origen: Path) -> int:
     mes = verificar_mes_produccion(desde)
     while mes <= hasta:
         al.entrada.subir(Path(origen) / f"{mes}.csv", f"input/{mes}.csv")
-        resultado = _procesar_local(al, mes)
+        resultado = _procesar(al, mes)
         print(f"[{mes}] subido; estado: {resultado}", flush=True)
         if resultado not in ("ok", "ya_procesado"):
             # Seguir con m+1 fallaría por secuencia y ensuciaría otro mes: se frena acá.
@@ -90,7 +110,15 @@ def reset(al: Almacenes) -> int:
 
 def reprocesar(al: Almacenes, mes: int) -> int:
     ledger.liberar(al.datos, verificar_mes_produccion(mes))
-    print(f"[{mes}] ledger liberado; estado: {_procesar_local(al, mes)}", flush=True)
+    if _es_nube(al):
+        # No se vuelve a subir el archivo (dispararía un segundo evento): se lanza el job directo.
+        comando = ["gcloud", "run", "jobs", "execute", os.environ["EYF_JOB"], "--region",
+                   os.environ["EYF_REGION"], f"--args=pipeline.produccion,{mes}", "--wait"]
+        print(" ".join(comando), flush=True)
+        subprocess.run(comando, check=True)
+        print(f"[{mes}] estado: {ledger.leer(al.datos, mes)['estado'] if al.datos.existe(f'ledger/{mes}.json') else 'sin_registro'}")
+        return 0
+    print(f"[{mes}] ledger liberado; estado: {_procesar(al, mes)}", flush=True)
     return 0
 
 

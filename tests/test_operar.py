@@ -77,3 +77,45 @@ def test_main_sin_archivo_deja_traceback(entorno, capfd):
     assert main(["202001"]) == 1
     salida = capfd.readouterr()
     assert "FileNotFoundError" in salida.out + salida.err
+
+
+# --- Modo nube (sin GCP: el almacén es local, se fuerza el modo y se simula el job) ---------
+
+def test_esperar_ledger(almacenes_tmp):
+    d = almacenes_tmp.datos
+    assert operar.esperar_ledger(d, 202001, intervalo=0, limite=0) == "sin_registro"
+    ledger.reclamar(d, 202001, "x")
+    assert operar.esperar_ledger(d, 202001, intervalo=0, limite=0) == "en_curso"
+    ledger.marcar(d, 202001, "fallido", error="boom")
+    assert operar.esperar_ledger(d, 202001, intervalo=0, limite=10) == "fallido"
+
+
+def test_simular_nube_sube_y_espera_sin_procesar(entorno, tmp_path, monkeypatch):
+    mundo = entorno
+    origen = tmp_path / "sim"
+    origen.mkdir()
+    (origen / "202001.csv").write_bytes(mundo.al.entrada.leer_bytes("input/202001.csv"))
+    mundo.al.entrada.borrar_prefijo("input/")
+    monkeypatch.setattr(operar, "_es_nube", lambda al: True)
+    monkeypatch.setattr(operar, "procesar_mes", lambda *a, **k: pytest.fail("en la nube procesa el job"))
+
+    def el_job_termina(datos, mes, **kw):  # lo que haría Cloud Run después del evento
+        assert mundo.al.entrada.existe(f"input/{mes}.csv")
+        return "ok"
+    monkeypatch.setattr(operar, "esperar_ledger", el_job_termina)
+    assert operar.main(["simular", "--desde", "202001", "--hasta", "202001", "--origen", str(origen)]) == 0
+
+
+def test_reprocesar_nube_lanza_el_job(entorno, monkeypatch):
+    mundo = entorno
+    ledger.reclamar(mundo.al.datos, 202003, "x")
+    ledger.marcar(mundo.al.datos, 202003, "fallido")
+    monkeypatch.setattr(operar, "_es_nube", lambda al: True)
+    monkeypatch.setenv("EYF_JOB", "produccion")
+    monkeypatch.setenv("EYF_REGION", "us-central1")
+    comandos = []
+    monkeypatch.setattr(operar.subprocess, "run", lambda cmd, check: comandos.append(cmd))
+    assert operar.main(["reprocesar", "--mes", "202003"]) == 0
+    assert not mundo.al.datos.existe("ledger/202003.json")
+    assert comandos == [["gcloud", "run", "jobs", "execute", "produccion", "--region", "us-central1",
+                         "--args=pipeline.produccion,202003", "--wait"]]

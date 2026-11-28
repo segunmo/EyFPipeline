@@ -33,3 +33,5 @@ estado:             ## estado de cada mes según el ledger
 
 tablero:            ## abre el reporte local
 	open work/local/salidas/reporte/index.html
+
+include nube.mk
