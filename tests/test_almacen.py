@@ -1,6 +1,9 @@
 """Tests del Almacen (backend local; el de GCS no se prueba sin GCP)."""
 from datetime import timezone
 
+import pytest
+
+from comun import config
 from comun.almacen import Almacen, almacenes_desde_entorno
 
 
@@ -23,7 +26,8 @@ def test_almacenes_desde_entorno_usa_work_local(monkeypatch):
     for v in ["EYF_ENTRADA", "EYF_DATOS", "EYF_MODELOS", "EYF_SALIDAS"]:
         monkeypatch.delenv(v, raising=False)
     al = almacenes_desde_entorno()
-    assert al.datos.raiz.endswith("work/local/datos")
+    for nombre in ["entrada", "datos", "modelos", "salidas"]:
+        assert getattr(al, nombre).raiz == str(config.WORK / "local" / nombre)
 
 
 def test_almacenes_desde_entorno_respeta_variables(monkeypatch, tmp_path):
@@ -59,3 +63,27 @@ def test_bajar_subir_y_creado(tmp_path):
     assert destino.read_bytes() == b"xyz"
     c = a.creado("d/o.bin")
     assert c.tzinfo is not None and c.utcoffset() == timezone.utc.utcoffset(None)
+
+
+def test_listar_prefijo_vacio_lista_toda_la_raiz(tmp_path):
+    (tmp_path / "hermano").mkdir()
+    (tmp_path / "hermano" / "ajeno").write_bytes(b"z")  # no debe aparecer
+    a = Almacen(str(tmp_path / "raiz"))
+    a.escribir_bytes("b/2", b"z")
+    a.escribir_bytes("a", b"z")
+    assert a.listar("") == ["a", "b/2"]
+
+
+def test_escribir_si_no_existe_no_deja_temporales(tmp_path):
+    a = Almacen(str(tmp_path))
+    a.escribir_si_no_existe("l/1", b"1")
+    a.escribir_si_no_existe("l/1", b"2")
+    assert [p.name for p in (tmp_path / "l").iterdir()] == ["1"]
+
+
+def test_archivo_inexistente_da_filenotfound(tmp_path):
+    a = Almacen(str(tmp_path))
+    with pytest.raises(FileNotFoundError):
+        a.leer_bytes("no/esta")
+    with pytest.raises(FileNotFoundError):
+        a.creado("no/esta")

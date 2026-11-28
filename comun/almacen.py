@@ -45,21 +45,31 @@ class _Local:
         os.replace(tmp, ruta)
 
     def escribir_si_no_existe(self, rel, datos):
-        # Modo "xb": falla si el archivo existe, y esa comprobación es atómica.
         # Es lo que hace de candado/ledger: solo una corrida gana.
+        # El contenido se escribe primero a un temporal y se publica con os.link:
+        # es atómico y falla con FileExistsError si el destino existe. Así nunca
+        # queda un ledger truncado (que bloquearía el mes) ni un lector ve la mitad.
         ruta = self._ruta(rel)
         ruta.parent.mkdir(parents=True, exist_ok=True)
+        tmp = ruta.with_name(f"{_PREFIJO_TMP}{os.getpid()}-{ruta.name}")
+        tmp.write_bytes(datos)
         try:
-            with open(ruta, "xb") as f:
-                f.write(datos)
+            os.link(tmp, ruta)
         except FileExistsError:
             return False
+        finally:
+            tmp.unlink(missing_ok=True)
         return True
 
     def listar(self, prefijo):
         # El prefijo puede cortar a mitad de un nombre ("h/foto"), así que se
         # recorre la carpeta que lo contiene y se filtra por texto.
-        carpeta = self._ruta(prefijo).parent if not prefijo.endswith("/") else self._ruta(prefijo)
+        if prefijo == "":
+            carpeta = self.base  # prefijo vacío = toda la raíz
+        elif prefijo.endswith("/"):
+            carpeta = self._ruta(prefijo)
+        else:
+            carpeta = self._ruta(prefijo).parent
         if not carpeta.is_dir():
             return []
         rels = (p.relative_to(self.base).as_posix() for p in carpeta.rglob("*") if p.is_file())
@@ -101,7 +111,12 @@ class _Gs:
         return self.bucket.blob(self._nombre(rel)).exists()
 
     def leer_bytes(self, rel):
-        return self.bucket.blob(self._nombre(rel)).download_as_bytes()
+        from google.api_core.exceptions import NotFound
+
+        try:
+            return self.bucket.blob(self._nombre(rel)).download_as_bytes()
+        except NotFound:
+            raise FileNotFoundError(rel) from None  # mismo error que el backend local
 
     def escribir_bytes(self, rel, datos):
         # Un objeto de GCS se publica entero o no se publica: ya es atómico.
@@ -127,8 +142,13 @@ class _Gs:
             blob.delete()
 
     def bajar(self, rel, destino):
+        from google.api_core.exceptions import NotFound
+
         destino.parent.mkdir(parents=True, exist_ok=True)
-        self.bucket.blob(self._nombre(rel)).download_to_filename(str(destino))
+        try:
+            self.bucket.blob(self._nombre(rel)).download_to_filename(str(destino))
+        except NotFound:
+            raise FileNotFoundError(rel) from None
         return destino
 
     def subir(self, origen, rel):
@@ -136,6 +156,8 @@ class _Gs:
 
     def creado(self, rel):
         blob = self.bucket.get_blob(self._nombre(rel))
+        if blob is None:  # get_blob devuelve None si no existe
+            raise FileNotFoundError(rel)
         return blob.time_created  # ya viene con zona horaria UTC
 
 
