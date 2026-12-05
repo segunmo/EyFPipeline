@@ -20,8 +20,8 @@
   "fuente": "work/local/datos/corridas/ — make simular 202001–06 con el baseline v1 en una MacBook M4; promedio de los 6 meses",
   "medido_el": "2026-11-28",
   "nota": "En Cloud Run todavía no se midió un mes real (T3). Las latencias de la nube y los pasos reclamar y cerrar son estimaciones.",
-  "limites_s": {"consigna": 900, "objetivo_vigente": 300, "timeout_job": 1800},
-  "limite_vigente_adr": "0005",
+  "limites_s": {"limite": 900, "margen": 720, "objetivo_uso": 600, "timeout_job": 1800},
+  "limites_adr": "0018",
   "latencias_estimadas_s": {"notificacion_pubsub": 2, "eventarc_workflow": 3, "arranque_job": 25},
   "pasos_s": {
     "reclamar": 0.2, "validar_entrada": 5.75, "reparar": 0.8, "agregar_historia": 1.2,
@@ -39,7 +39,7 @@
     "0002": {"archivo": "0002-la-historia-en-parquet-particionado-por.md", "titulo": "La historia en Parquet particionado por mes, leído con DuckDB", "estado": "Aceptado"},
     "0003": {"archivo": "0003-terraform-plano-un-solo-estado-backend.md", "titulo": "Terraform plano, un solo estado, backend en GCS", "estado": "Aceptado"},
     "0004": {"archivo": "0004-cada-archivo-se-procesa-una-vez.md", "titulo": "Cada archivo se procesa una vez: un ledger en GCS con precondición", "estado": "Aceptado"},
-    "0005": {"archivo": "0005-tiempo-menos-de-5-min-por.md", "titulo": "Tiempo: menos de 5 min por mes; el job tiene un timeout de 30 min", "estado": "Aceptado"},
+    "0005": {"archivo": "0005-tiempo-menos-de-5-min-por.md", "titulo": "Tiempo: menos de 5 min por mes; el job tiene un timeout de 30 min", "estado": "Reemplazado por 0018"},
     "0006": {"archivo": "0006-cuatro-buckets-separados-el-de-modelos.md", "titulo": "Cuatro buckets separados; el de modelos está protegido", "estado": "Aceptado"},
     "0007": {"archivo": "0007-el-orquestador-del-mes-es-un.md", "titulo": "El orquestador del mes es un script de Python con pasos explícitos", "estado": "Aceptado"},
     "0008": {"archivo": "0008-validacion-minima-un-paso-reparar-que.md", "titulo": "Validación mínima + un paso reparar que no falla", "estado": "Aceptado"},
@@ -51,7 +51,8 @@
     "0014": {"archivo": "0014-el-reporte-es-un-html-estatico.md", "titulo": "El reporte es un HTML estático y CSV en un bucket privado", "estado": "Aceptado"},
     "0015": {"archivo": "0015-la-imagen-se-construye-con-cloud.md", "titulo": "La imagen se construye con Cloud Build (linux/amd64)", "estado": "Aceptado"},
     "0016": {"archivo": "0016-duckdb-lee-archivos-locales.md", "titulo": "DuckDB lee archivos locales: el job baja de GCS lo que necesita", "estado": "Aceptado"},
-    "0017": {"archivo": "0017-eventarc-sin-dead-letter.md", "titulo": "Eventarc maneja la suscripción: no hay tema dead-letter", "estado": "Propuesto"}
+    "0017": {"archivo": "0017-eventarc-sin-dead-letter.md", "titulo": "Eventarc maneja la suscripción: no hay tema dead-letter", "estado": "Propuesto"},
+    "0018": {"archivo": "0018-tiempo-hasta-15-min-por-mes.md", "titulo": "Tiempo: hasta 15 min por mes, con 12 de trabajo planificado", "estado": "Aceptado"}
   },
   "zonas": [
     {"id": "laptop", "titulo": "Laptop de un integrante", "x": 20, "y": 120, "w": 220, "h": 190, "estilo": "afuera"},
@@ -93,7 +94,7 @@
     {"id": "job", "cat": "computo", "tipo": "Cloud Run Job", "titulo": "produccion", "sub": "python -m pipeline.produccion <mes> · 8 vCPU · 32 GiB · timeout 1800 s",
      "x": 1170, "y": 80, "w": 500, "h": 400, "nombre": "produccion",
      "que": "Procesa el mes de punta a punta en 12 pasos cronometrados (ADR 0007). `task_count = 1`, 8 vCPU y 32 GiB (`job_cpu`, `job_memoria`), timeout de 1800 s como red de seguridad y `max_retries = 0`: un fallido no se reintenta solo. Usa la imagen `eyf:latest` de Artifact Registry. Las variables `EYF_ENTRADA`, `EYF_DATOS`, `EYF_MODELOS` y `EYF_SALIDAS` apuntan a los buckets. DuckDB y LightGBM trabajan sobre copias en `/tmp`, que en Cloud Run vive en memoria (ADR 0016).",
-     "recurso": "produccion", "terraform": ["google_cloud_run_v2_job.produccion"], "archivos": ["infra/terraform/main/job.tf", "infra/terraform/main/variables.tf", "pipeline/produccion.py"], "adr": ["0001", "0004", "0005", "0007", "0016"],
+     "recurso": "produccion", "terraform": ["google_cloud_run_v2_job.produccion"], "archivos": ["infra/terraform/main/job.tf", "infra/terraform/main/variables.tf", "pipeline/produccion.py"], "adr": ["0001", "0004", "0007", "0016", "0018"],
      "cuenta": "sa_produccion", "permisos": []},
     {"id": "datos", "cat": "almacen", "tipo": "Bucket", "titulo": "<prefijo>-datos", "sub": "la «base de datos»",
      "x": 1170, "y": 570, "w": 160, "h": 100, "nombre": "datos",
@@ -230,7 +231,7 @@
      "toca": [{"nodo": "salidas", "modo": "escribe", "ruta": "reporte/index.html + *.csv"}], "adr": ["0014"]},
     {"id": "cerrar", "funcion": "ledger.marcar(…, \"ok\")", "archivo": "pipeline/ledger.py",
      "que": "Marca el ledger `ok` con los tiempos y guarda la corrida en `corridas/`. Como `reclamar`, lo hace `procesar_mes` fuera de `PASOS`.",
-     "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "ledger/<m>.json + corridas/<m>/"}], "adr": ["0004", "0005"]}
+     "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "ledger/<m>.json + corridas/<m>/"}], "adr": ["0004", "0018"]}
   ]
 }
 </script>
@@ -288,7 +289,7 @@ header h1 small { font-weight: 400; color: var(--suave); }
 .presu { position: relative; width: 180px; height: 10px; border-radius: 5px; background: color-mix(in srgb, var(--borde) 70%, transparent); overflow: visible; }
 .presu .lleno { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 5px; background: var(--acento); }
 .presu .marca { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--mal); }
-.presu .marca span { position: absolute; top: 14px; left: -12px; font-size: 10px; color: var(--suave); white-space: nowrap; }
+.presu .marca span { position: absolute; top: 14px; left: -24px; font-size: 10px; color: var(--suave); white-space: nowrap; }
 #lienzo-wrap { grid-area: lienzo; position: relative; overflow: hidden; }
 #lienzo { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 #lienzo.arrastrando { cursor: grabbing; }
@@ -669,15 +670,15 @@ function dibujarGantt() {
       <span class="nombre">${esc(f.t)}</span><span class="pista"><span class="barra" style="left:${izq}%;width:${anc}%"></span></span>
       <span class="seg">${f.s} s</span></div>`;
   }).join("");
-  $("#gantt").innerHTML = `<div class="titulo"><span>Tiempos por paso · total ${mmss(TOTAL)} (${TOTAL.toFixed(0)} s) · objetivo vigente ${mmss(lim.objetivo_vigente)} (ADR ${T.limite_vigente_adr}) · consigna ${mmss(lim.consigna)}</span></div>
+  $("#gantt").innerHTML = `<div class="titulo"><span>Tiempos por paso · total ${mmss(TOTAL)} (${TOTAL.toFixed(0)} s) · margen ${mmss(lim.margen)} · límite ${mmss(lim.limite)} · piso de uso ${mmss(lim.objetivo_uso)} (ADR ${T.limites_adr})</span></div>
     ${filas}<div class="titulo" style="margin-top:6px"><span>Medido: ${esc(T.fuente)} (${esc(T.medido_el)}). Rayado = estimado. ${esc(T.nota)}</span></div>`;
 }
 dibujarGantt();
 // Barra del reloj: escala hasta el límite de la consigna, con marcas en los dos límites.
 (function () {
   const p = $(".presu"), lim = T.limites_s;
-  for (const [s, t] of [[lim.objetivo_vigente, `${mmss(lim.objetivo_vigente)} ADR ${T.limite_vigente_adr}`], [lim.consigna, mmss(lim.consigna)]]) {
-    const m = document.createElement("div"); m.className = "marca"; m.style.left = `calc(${s / lim.consigna * 100}% - 1px)`;
+  for (const [s, t] of [[lim.margen, `margen ${mmss(lim.margen)}`], [lim.limite, mmss(lim.limite)]]) {
+    const m = document.createElement("div"); m.className = "marca"; m.style.left = `calc(${s / lim.limite * 100}% - 1px)`;
     m.innerHTML = `<span>${esc(t)}</span>`; p.appendChild(m);
   }
 })();
@@ -971,7 +972,7 @@ function pintar() {
 }
 function relojUI(s) {
   $("#reloj").textContent = mmss(s);
-  $("#presu-lleno").style.width = `${clamp(s / T.limites_s.consigna, 0, 1) * 100}%`;
+  $("#presu-lleno").style.width = `${clamp(s / T.limites_s.limite, 0, 1) * 100}%`;
 }
 function escribirLog(fuente, sev, txt) {
   const d = document.createElement("div");

@@ -18,7 +18,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T1 | Simulación animada de la arquitectura (HTML) | — (se actualiza al cerrar T3) | hecha (2026-12-05) |
 | T2 | Pasar producción al baseline nuevo del equipo (`experimentos/base/`) | — | pendiente |
 | T3 | Capacidad de cómputo: ¿alcanza un Cloud Run Job de 8 vCPU? | mediciones de T2 | pendiente |
-| T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | pendiente |
+| T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | T4a hecha (2026-12-05, ADR 0018); T4b pendiente |
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
@@ -172,6 +172,15 @@ Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T
    - `infra/terraform/main/job.tf` (comentario del timeout).
    - Tests del reporte.
    - Opcional: que el reporte muestre también el uso del presupuesto (por ejemplo, "11:20 de 15:00").
+
+#### Notas al cerrar T4a (2026-12-05)
+
+- **ADR 0018 aceptado** (reemplaza al 0005): límite de 900 s desde la subida, margen de 720 s para el trabajo planificado y piso de uso de 600 s. El timeout del job sigue en 1.800 s, como red de seguridad. El alumno aprobó los umbrales 15/12/10 y el timeout.
+- **Los umbrales viven en `pipeline/produccion.yaml`** (`tiempo: {limite_s, margen_s, objetivo_uso_s}`). `leer_config` los valida (0 < uso ≤ margen ≤ límite) y los devuelve como `ConfigProduccion.tiempo`. T5 los va a leer de ahí.
+- **Reporte:** la columna `uso` dice, por ejemplo, "3:13 de 15:00". La alerta marca "SIN MARGEN" por encima de 720 s y "SUPERA 15 MIN" por encima de 900 s. El gráfico tiene líneas de margen y de límite. Un mes corto no se marca como error.
+- **Comentarios corregidos** en `produccion.py`, `promedio_lgbm.py`, `job.tf` (solo el comentario: **no hace falta `apply`**) y `test_estrategias.py`.
+- **Simulación:** `limites_s` pasó a `{limite, margen, objetivo_uso, timeout_job}`. Un test nuevo de `test_simulacion.py` controla que coincidan con `produccion.yaml`, así ya no queda el hueco que se había anotado al cerrar T1.
+- **Para T4b:** todavía dicen "5 min" `README.md`, `docs/arquitectura.md`, `docs/OPERACION.md` y algunas filas viejas de HANDOFF (estas son históricas y no se tocan).
 
 ### T4b. Docs de ejecución (después de T3)
 

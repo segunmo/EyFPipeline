@@ -6,7 +6,10 @@ import pytest
 from comun import config
 from pipeline.drift import psi, tabla_drift
 from pipeline.madurar import metricas_maduras
+from pipeline.config_produccion import Tiempo
 from pipeline.reporte import generar_reporte
+
+TIEMPO = Tiempo(limite_s=900, margen_s=720, objetivo_uso_s=600)
 
 
 # --- drift -------------------------------------------------------------------
@@ -90,13 +93,23 @@ def tablas_minimas():
     }
 
 
-def test_reporte_secciones_y_alerta(tmp_path, tablas_minimas):
-    tablas_minimas["corridas"].loc[len(tablas_minimas["corridas"])] = [202002, "total", 301.0]
-    html = generar_reporte(tablas_minimas, tmp_path).read_text()
-    for t in ["Operación", "Datos", "Scores", "Resultados con clase", "SUPERA 5 MIN",
+def test_reporte_secciones_y_alertas(tmp_path, tablas_minimas):
+    """ADR 0018: pasar el margen (720 s) es SIN MARGEN; pasar el límite (900 s), SUPERA 15 MIN."""
+    c = tablas_minimas["corridas"]
+    c.loc[len(c)] = [202002, "total", 721.0]
+    c.loc[len(c)] = [202003, "total", 901.0]
+    html = generar_reporte(tablas_minimas, tmp_path, TIEMPO).read_text()
+    for t in ["Operación", "Datos", "Scores", "Resultados con clase", "SIN MARGEN", "SUPERA 15 MIN",
               "todavía no hay meses con clase completa"]:
         assert t in html
     assert (tmp_path / "maduras.csv").exists() and (tmp_path / "corridas.csv").exists()
+
+
+def test_reporte_uso_del_presupuesto(tmp_path, tablas_minimas):
+    """Un mes corto no es un error: se muestra cuánto del presupuesto usó (40 s de 900)."""
+    html = generar_reporte(tablas_minimas, tmp_path, TIEMPO).read_text()
+    assert "0:40 de 15:00" in html
+    assert "SIN MARGEN" not in html and "SUPERA" not in html
 
 
 def test_reporte_con_maduras_grafica(tmp_path, tablas_minimas):
@@ -104,6 +117,6 @@ def test_reporte_con_maduras_grafica(tmp_path, tablas_minimas):
         "foto_mes": [202001, 202001], "estrategia": ["s1", "s2"], "envios": [4500, 4500],
         "ganancia_real": [1e8, 9e7], "auc": [0.9, 0.88], "envios_optimo": [4000, 5000],
         "ganancia_optima": [1.1e8, 9.5e7]})
-    html = generar_reporte(tablas_minimas, tmp_path).read_text()
+    html = generar_reporte(tablas_minimas, tmp_path, TIEMPO).read_text()
     assert "todavía no hay meses" not in html
     assert html.count("data:image/png;base64,") >= 3

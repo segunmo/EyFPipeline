@@ -6,7 +6,7 @@ import pytest
 from comun import config
 from comun.catalogo import Manifiesto
 from comun.huellas import huella_archivo
-from pipeline.config_produccion import leer_config
+from pipeline.config_produccion import Tiempo, leer_config
 from pipeline.estrategias import cargar_estrategia, cortar
 from tests.conftest import entrenar_modelo_chico
 
@@ -39,6 +39,16 @@ def test_config_real():
     assert c.estrategias["baseline_1s"].params["semillas"] == [1977]
     assert c.estrategias["baseline_6s"].corte == {"tipo": "top_n", "n": 4500}
     assert c.estrategias["baseline_6s"].modelos == ["baseline_lgbm@v1"]
+    assert c.tiempo == Tiempo(limite_s=900, margen_s=720, objetivo_uso_s=600)  # ADR 0018
+
+
+def test_config_tiempo_incoherente(tmp_path):
+    """El margen no puede pasar del límite, ni el piso de uso del margen."""
+    ruta = tmp_path / "p.yaml"
+    ruta.write_text("campeona: a\nestrategias:\n  a: {modulo: promedio_lgbm, modelos: [x@v1], "
+                    "corte: {tipo: top_n, n: 1}}\ntiempo: {limite_s: 900, margen_s: 960, objetivo_uso_s: 600}\n")
+    with pytest.raises(ValueError, match="tiempo"):
+        leer_config(ruta)
 
 
 def test_config_campeona_inexistente(tmp_path):
@@ -86,7 +96,7 @@ def test_promedio_lgbm_semilla_inexistente(modelo_chico_2_semillas):
 
 def test_promedio_lgbm_usa_todos_los_nucleos_y_da_lo_mismo(modelo_chico_2_semillas, monkeypatch):
     """Predecir en paralelo es determinista (cada fila se puntúa sola) y hace falta por tiempo:
-    6 modelos de 2.689 árboles sobre 160k filas en un solo hilo no entran en 5 min."""
+    6 modelos de 2.689 árboles sobre 160k filas en un solo hilo se comen el presupuesto del mes."""
     import lightgbm as lgb
     artefactos, X = modelo_chico_2_semillas
     hilos = []

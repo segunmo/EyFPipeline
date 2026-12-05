@@ -11,7 +11,7 @@ Diseño de origen: [`docs/superpowers/specs/2026-11-26-pipeline-arquitectura-des
 | [0002](0002-la-historia-en-parquet-particionado-por.md) | La historia en Parquet particionado por mes, leído con DuckDB | Aceptado |
 | [0003](0003-terraform-plano-un-solo-estado-backend.md) | Terraform plano, un solo estado, backend en GCS | Aceptado |
 | [0004](0004-cada-archivo-se-procesa-una-vez.md) | "Cada archivo se procesa una vez": un ledger en GCS con precondición, en Python | Aceptado |
-| [0005](0005-tiempo-menos-de-5-min-por.md) | Tiempo: menos de 5 min por mes; el job tiene un timeout de 30 min | Aceptado |
+| [0005](0005-tiempo-menos-de-5-min-por.md) | Tiempo: menos de 5 min por mes; el job tiene un timeout de 30 min | Reemplazado por 0018 |
 | [0006](0006-cuatro-buckets-separados-el-de-modelos.md) | Cuatro buckets separados; el de modelos está protegido | Aceptado |
 | [0007](0007-el-orquestador-del-mes-es-un.md) | El orquestador del mes es un script de Python con pasos explícitos | Aceptado |
 | [0008](0008-validacion-minima-un-paso-reparar-que.md) | Validación mínima + un paso `reparar` que no falla | Aceptado |
@@ -24,6 +24,7 @@ Diseño de origen: [`docs/superpowers/specs/2026-11-26-pipeline-arquitectura-des
 | [0015](0015-la-imagen-se-construye-con-cloud.md) | La imagen se construye con Cloud Build (linux/amd64) | Aceptado |
 | [0016](0016-duckdb-lee-archivos-locales.md) | DuckDB lee archivos locales: el job baja de GCS lo que necesita | Aceptado |
 | [0017](0017-eventarc-sin-dead-letter.md) | Eventarc maneja la suscripción: no hay tema dead-letter (modifica 0001) | Propuesto |
+| [0018](0018-tiempo-hasta-15-min-por-mes.md) | Tiempo: hasta 15 min por mes, con 12 de trabajo planificado; timeout del job en 30 min (reemplaza 0005) | Aceptado |
 
 ## Plantilla
 

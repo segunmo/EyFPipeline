@@ -18,7 +18,7 @@ resource "google_cloud_run_v2_job" "produccion" {
     task_count = 1
     template {
       service_account = google_service_account.produccion.email
-      timeout         = "1800s" # red de seguridad; el objetivo es < 300 s (ADR 0005)
+      timeout         = "1800s" # red de seguridad, no el límite: el presupuesto es 900 s con margen en 720 (ADR 0018)
       max_retries     = 0       # un fallido no se reintenta solo (ADR 0004)
       containers {
         image = local.imagen

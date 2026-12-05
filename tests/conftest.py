@@ -93,7 +93,7 @@ class Mundo:
         from comun.catalogo import Manifiesto, publicar_modelo
         from comun.features import FE_VERSION, calcular_features
         from comun.huellas import huella_archivo
-        from pipeline.config_produccion import ConfigProduccion, Estrategia
+        from pipeline.config_produccion import ConfigProduccion, Estrategia, Tiempo
         from pipeline.sembrar import sembrar_historia
 
         self.raiz = raiz
@@ -126,7 +126,8 @@ class Mundo:
         self.cfg = ConfigProduccion(campeona="baseline_6s", estrategias={
             "baseline_6s": Estrategia("baseline_6s", "promedio_lgbm", ["baseline_lgbm@v1"], corte, {}),
             "baseline_1s": Estrategia("baseline_1s", "promedio_lgbm", ["baseline_lgbm@v1"], corte,
-                                      {"semillas": [semillas[0]]})})
+                                      {"semillas": [semillas[0]]})},
+            tiempo=Tiempo(limite_s=900, margen_s=720, objetivo_uso_s=600))
         for m in self.MESES_INPUT:
             self.escribir_csv(m, self.entrada(m))
 

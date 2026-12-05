@@ -120,6 +120,14 @@ def test_el_job_y_el_timeout_coinciden_con_terraform(arq, tiempos):
     assert f"{cpu} vCPU" in sub and f"{memoria} GiB" in sub and f"timeout {timeout} s" in sub
 
 
+def test_los_limites_de_tiempo_son_los_de_produccion(tiempos):
+    """Los umbrales que dibuja la simulación son los de produccion.yaml (ADR 0018)."""
+    from pipeline.config_produccion import leer_config
+    t = leer_config().tiempo
+    lim = tiempos["limites_s"]
+    assert (lim["limite"], lim["margen"], lim["objetivo_uso"]) == (t.limite_s, t.margen_s, t.objetivo_uso_s)
+
+
 def test_sin_datos_privados():
     """Repo público: ni IDs de proyecto, ni cuentas de facturación, ni nombres reales de buckets."""
     texto = HTML.read_text(encoding="utf-8")

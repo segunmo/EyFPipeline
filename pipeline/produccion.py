@@ -219,7 +219,7 @@ def _reporte(ctx):
               "scores": _tabla_scores(ctx["todos_scores"]),
               "solapamiento": _tabla_solapamiento(ctx["todos_scores"]),
               "maduras": _leer_parquet(al.datos, "metricas/maduras.parquet")}
-    destino = generar_reporte(tablas, ctx["trabajo"] / "reporte").parent
+    destino = generar_reporte(tablas, ctx["trabajo"] / "reporte", ctx["cfg"].tiempo).parent
     for archivo in sorted(destino.iterdir()):
         al.salidas.subir(archivo, f"reporte/{archivo.name}")
 
@@ -231,12 +231,12 @@ PASOS = [("validar_entrada", _validar_entrada), ("reparar", _reparar),
 
 
 # Si el job arranca más de esto después de la subida, no lo disparó la subida (es un
-# reprocesar, o se lanzó a mano): la espera no cuenta para el límite de 5 min.
+# reprocesar, o se lanzó a mano): la espera no cuenta para el presupuesto del mes (ADR 0018).
 MAX_ESPERA_EVENTO = 120
 
 
 def _total(ctx) -> dict:
-    """Tiempos del mes. `total` es lo que cuenta para el límite de 5 min (ADR 0005).
+    """Tiempos del mes. `total` es lo que cuenta contra el presupuesto de produccion.yaml (ADR 0018).
 
     - espera: de la subida del archivo al arranque del job (evento + cola + arranque).
     - job: del arranque del job a ahora.

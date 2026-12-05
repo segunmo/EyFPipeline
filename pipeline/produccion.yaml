@@ -2,6 +2,11 @@
 # La campeona define la salida (churn_<mes>.csv); las demás se comparan en el reporte.
 # Cambiar la campeona, el corte o sumar una estrategia = editar este archivo + make imagen.
 campeona: baseline_6s
+
+# Presupuesto de tiempo por mes, en segundos desde la subida del archivo (ADR 0018).
+# limite_s: el de la consigna. margen_s: hasta acá llega el trabajo planificado (el resto cubre
+# Eventarc, cold start y variabilidad). objetivo_uso_s: el piso de trabajo útil a usar (T5).
+tiempo: {limite_s: 900, margen_s: 720, objetivo_uso_s: 600}
 estrategias:
   baseline_6s: {modulo: promedio_lgbm, modelos: [baseline_lgbm@v1], corte: {tipo: top_n, n: 4500}}
   baseline_1s: {modulo: promedio_lgbm, modelos: [baseline_lgbm@v1], semillas: [1977], corte: {tipo: top_n, n: 4500}}
