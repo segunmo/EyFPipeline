@@ -1,0 +1,52 @@
+# despachar-mes: recibe el evento de Pub/Sub, valida el nombre y corre el job (ADR 0001).
+# Solo despacha: la garantía de "una sola vez" está en el job (ledger, ADR 0004).
+main:
+  params: [event]
+  steps:
+    - leer_evento:
+        assign:
+          - mensaje: ${json.decode(base64.decode(event.data.message.data))}
+          - nombre: ${mensaje.name}
+    - filtrar:
+        switch:
+          - condition: ${not(text.match_regex(nombre, "^input/[0-9]{6}\\.csv$"))}
+            steps:
+              - avisar:
+                  call: sys.log
+                  args:
+                    text: '${"ignorado (no es input/<yyyymm>.csv): " + nombre}'
+                    severity: WARNING
+              - terminar:
+                  return: ${"ignorado " + nombre}
+    - mes:
+        assign:
+          - mes: ${text.substring(nombre, 6, 12)}
+          - job: ${"projects/" + sys.get_env("GOOGLE_CLOUD_PROJECT_ID") + "/locations/" + sys.get_env("REGION") + "/jobs/" + sys.get_env("JOB")}
+    - correr:
+        try:
+          # El conector espera a que la ejecución del job termine.
+          call: googleapis.run.v2.projects.locations.jobs.run
+          args:
+            name: ${job}
+            body:
+              overrides:
+                containerOverrides:
+                  - args: ["pipeline.produccion", "${mes}"]
+          result: ejecucion
+        except:
+          as: e
+          steps:
+            - avisar_falla:
+                call: sys.log
+                args:
+                  text: '${"el job falló para " + mes + ": " + json.encode_to_string(e)}'
+                  severity: ERROR
+            - fallar:
+                raise: ${e}
+    - avisar_ok:
+        call: sys.log
+        args:
+          text: ${"job ok para " + mes}
+          severity: INFO
+    - terminar_ok:
+        return: ${mes}

@@ -1,0 +1,6 @@
+# Copiar a terraform.tfvars (en .gitignore) y completar. El repo es público: los IDs no van a git.
+proyecto           = "<id-del-proyecto>"
+prefijo            = "<el-mismo-prefijo-del-bootstrap>"
+cuenta_facturacion = "<XXXXXX-XXXXXX-XXXXXX>"
+integrantes        = ["<email1>", "<email2>", "<email3>"]
+# presupuesto_usd  = 300

@@ -48,3 +48,11 @@ output/
 
 # Espacio de trabajo de los agentes (superpowers)
 .superpowers/
+
+# Terraform: estado y variables con IDs del proyecto (el lock SÍ se versiona)
+*.tfstate
+*.tfstate.*
+.terraform/
+terraform.tfvars
+infra/batch/*.json
+*.tfplan

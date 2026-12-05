@@ -23,6 +23,7 @@ Diseño de origen: [`docs/superpowers/specs/2026-11-26-pipeline-arquitectura-des
 | [0014](0014-el-reporte-es-un-html-estatico.md) | El reporte es un HTML estático y CSV en un bucket privado | Aceptado |
 | [0015](0015-la-imagen-se-construye-con-cloud.md) | La imagen se construye con Cloud Build (linux/amd64) | Aceptado |
 | [0016](0016-duckdb-lee-archivos-locales.md) | DuckDB lee archivos locales: el job baja de GCS lo que necesita | Aceptado |
+| [0017](0017-eventarc-sin-dead-letter.md) | Eventarc maneja la suscripción: no hay tema dead-letter (modifica 0001) | Propuesto |
 
 ## Plantilla
 

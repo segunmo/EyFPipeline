@@ -9,6 +9,7 @@ Correr: .venv/bin/python -m fabrica.publicar_baseline [--origen data/modelos_bas
 """
 import argparse
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -39,11 +40,17 @@ def _commit() -> str:
         return "desconocido"  # en la imagen de Docker no hay .git
 
 
-def publicar_baseline(modelos: Almacen, origen: Path, version: str) -> Manifiesto:
+def publicar_baseline(modelos: Almacen, origen, version: str) -> Manifiesto:
+    """`origen`: carpeta local o gs://... (en Cloud Batch los modelos crudos están en un bucket)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        return _publicar(modelos, Almacen(str(origen)), Path(tmp), version)
+
+
+def _publicar(modelos: Almacen, origen: Almacen, tmp: Path, version: str) -> Manifiesto:
     referencia = pd.read_csv(config.MANIFIESTO_BASELINE).set_index("archivo")["sha256"]
     archivos = {}
     for semilla in config.SEMILLAS_FINALES:
-        ruta = Path(origen) / nombre_archivo(semilla)
+        ruta = origen.bajar(nombre_archivo(semilla), tmp / nombre_archivo(semilla))
         if huella_archivo(ruta) != referencia[ruta.name]:
             raise ValueError(f"{ruta.name} no coincide con {config.MANIFIESTO_BASELINE.name}")
         archivos[ruta.name] = ruta
@@ -60,7 +67,7 @@ def publicar_baseline(modelos: Almacen, origen: Path, version: str) -> Manifiest
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--origen", type=Path, default=config.MODELOS_BASELINE)
+    p.add_argument("--origen", default=str(config.MODELOS_BASELINE), help="carpeta o gs://...")
     p.add_argument("--version", default="v1")
     args = p.parse_args(argv)
     al = almacenes_desde_entorno()
