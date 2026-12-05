@@ -28,7 +28,7 @@ data/              dataset crudo y features (fuera de git)
 
 ## Pipeline productivo: correrlo local
 
-Requisitos: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` y el crudo en `data/competencia_02_crudo.csv.gz`. Los 6 modelos del baseline van en `data/modelos_baseline_equipo/`.
+Requisitos: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` y el crudo en `data/competencia_02_crudo.csv.gz`. Los 9 modelos de producción ya vienen en el repo, en `experimentos/base/` (ADR 0019).
 
 En orden:
 
@@ -36,8 +36,7 @@ En orden:
 |---|---|---|
 | `make test` | tests rápidos, sin datos | ~20 s |
 | `make sembrar` | historia 2019 en `work/local/datos` + `work/simulacion/input/202001..06.csv` | ~1 min |
-| `make publicar-baseline` | los 6 LightGBM al catálogo (`baseline_lgbm@v1`), verificando sus sha256 | segundos |
-| `make paridad` | comprueba que la tubería nueva da la ganancia del baseline en 201910 (288,567M a 4.000) | ~2 min |
+| `make publicar-base` | los 9 LightGBM de `experimentos/base/` al catálogo (`base_lgbm@v1`), verificando sus sha256 y sus features | segundos |
 | `make simular` | procesa 202001 → 202006 de a uno | ~3 min por mes |
 | `make estado` | qué meses están `ok`, `fallido` o en curso, y cuánto tardaron | — |
 | `make tablero` | abre `work/local/salidas/reporte/index.html` | — |

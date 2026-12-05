@@ -34,11 +34,12 @@ def test_corte_desconocido():
 
 def test_config_real():
     c = leer_config()
-    assert c.campeona == "baseline_6s"
-    assert set(c.estrategias) == {"baseline_6s", "baseline_1s"}
-    assert c.estrategias["baseline_1s"].params["semillas"] == [1977]
-    assert c.estrategias["baseline_6s"].corte == {"tipo": "top_n", "n": 4500}
-    assert c.estrategias["baseline_6s"].modelos == ["baseline_lgbm@v1"]
+    assert c.campeona == "base_9s"
+    assert set(c.estrategias) == {"base_9s", "base_1s"}
+    assert c.estrategias["base_1s"].params["semillas"] == [1977]
+    # PENDIENTE (Q3): corte provisorio, marcado para que el reporte lo muestre.
+    assert c.estrategias["base_9s"].corte == {"tipo": "top_n", "n": 4500, "provisorio": True}
+    assert all(e.modelos == ["base_lgbm@v1"] for e in c.estrategias.values())
     assert c.tiempo == Tiempo(limite_s=900, margen_s=720, objetivo_uso_s=600)  # ADR 0018
 
 

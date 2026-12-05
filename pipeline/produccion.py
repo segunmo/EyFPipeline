@@ -31,7 +31,7 @@ from comun.almacen import Almacen, Almacenes, almacenes_desde_entorno
 from comun.catalogo import cargar_modelo
 from comun.clase import clase_ternaria
 from comun.features import calcular_features
-from comun.meses import sumar_meses, verificar_mes_produccion
+from comun.meses import PRIMER_MES, sumar_meses, verificar_mes_produccion
 from pipeline import ledger
 from pipeline.config_produccion import ConfigProduccion, leer_config
 from pipeline.drift import tabla_drift
@@ -106,10 +106,21 @@ def _reconstruir_clase(ctx):
         _escribir_parquet(al.datos, _historia(x, "clase"), clase[clase[config.MES] == x])
 
 
+def _meses_hasta(m: int) -> list[int]:
+    """Todos los meses de la historia, de 201901 a m inclusive."""
+    meses, x = [], PRIMER_MES
+    while x <= m:
+        meses.append(x)
+        x = sumar_meses(x, 1)
+    return meses
+
+
 def _features(ctx):
+    """Baja la historia reparada de 201901 a m (nunca meses posteriores: si se reprocesa un mes
+    del medio, no puede ver el futuro) y calcula el FE del equipo para m. Los hist_* usan toda la
+    historia del cliente (ADR 0019), por eso no alcanza con m−2 y m−1."""
     m, al, trabajo = ctx["mes"], ctx["al"], ctx["trabajo"]
-    rutas = [al.datos.bajar(_historia(x), trabajo / "historia" / f"{x}.parquet")
-             for x in (sumar_meses(m, -2), sumar_meses(m, -1), m)]
+    rutas = [al.datos.bajar(_historia(x), trabajo / "historia" / f"{x}.parquet") for x in _meses_hasta(m)]
     con = duckdb.connect()
     try:
         con.execute("SET enable_progress_bar = false")
@@ -210,6 +221,13 @@ def _tabla_reparaciones(al: Almacenes) -> pd.DataFrame:
     return pd.DataFrame(filas)[columnas] if filas else pd.DataFrame(columns=columnas)
 
 
+def _avisos(cfg: ConfigProduccion) -> list[str]:
+    """Decisiones pendientes que el reporte tiene que mostrar (hoy: cortes provisorios, Q3)."""
+    return [f"Corte PROVISORIO en {e.id} ({e.corte['tipo']} {e.corte.get('n')}): falta definir el "
+            f"corte de envíos (Q3 de TASKS.md), antes de mirar 2020." for e in cfg.estrategias.values()
+            if e.corte.get("provisorio")]
+
+
 def _reporte(ctx):
     al = ctx["al"]
     actual = {"mes": ctx["mes"], "segundos": dict(ctx["segundos"]), "total": _total(ctx)["total"]}
@@ -219,7 +237,8 @@ def _reporte(ctx):
               "scores": _tabla_scores(ctx["todos_scores"]),
               "solapamiento": _tabla_solapamiento(ctx["todos_scores"]),
               "maduras": _leer_parquet(al.datos, "metricas/maduras.parquet")}
-    destino = generar_reporte(tablas, ctx["trabajo"] / "reporte", ctx["cfg"].tiempo).parent
+    destino = generar_reporte(tablas, ctx["trabajo"] / "reporte", ctx["cfg"].tiempo,
+                              _avisos(ctx["cfg"])).parent
     for archivo in sorted(destino.iterdir()):
         al.salidas.subir(archivo, f"reporte/{archivo.name}")
 

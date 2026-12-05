@@ -1,12 +1,17 @@
-# Estrategias que corre producción cada mes (ADR 0010, 0011).
+# Estrategias que corre producción cada mes (ADR 0010, 0019). Todas usan el mismo FE (equipo-v2).
 # La campeona define la salida (churn_<mes>.csv); las demás se comparan en el reporte.
 # Cambiar la campeona, el corte o sumar una estrategia = editar este archivo + make imagen.
-campeona: baseline_6s
+campeona: base_9s
 
 # Presupuesto de tiempo por mes, en segundos desde la subida del archivo (ADR 0018).
 # limite_s: el de la consigna. margen_s: hasta acá llega el trabajo planificado (el resto cubre
 # Eventarc, cold start y variabilidad). objetivo_uso_s: el piso de trabajo útil a usar (T5).
 tiempo: {limite_s: 900, margen_s: 720, objetivo_uso_s: 600}
+
 estrategias:
-  baseline_6s: {modulo: promedio_lgbm, modelos: [baseline_lgbm@v1], corte: {tipo: top_n, n: 4500}}
-  baseline_1s: {modulo: promedio_lgbm, modelos: [baseline_lgbm@v1], semillas: [1977], corte: {tipo: top_n, n: 4500}}
+  # Los 9 LightGBM del baseline del equipo (experimentos/base/, ADR 0019), promediados.
+  # PENDIENTE (Q3 de TASKS.md): el corte de 4.500 es PROVISORIO, el mismo que tenía el v1 para no
+  # cambiar dos cosas a la vez. El definitivo se fija antes de mirar 2020. El reporte lo marca.
+  base_9s: {modulo: promedio_lgbm, modelos: [base_lgbm@v1], corte: {tipo: top_n, n: 4500, provisorio: true}}
+  # El mismo modelo con una sola semilla: cambia un solo eje (cuántas semillas se promedian).
+  base_1s: {modulo: promedio_lgbm, modelos: [base_lgbm@v1], semillas: [1977], corte: {tipo: top_n, n: 4500, provisorio: true}}

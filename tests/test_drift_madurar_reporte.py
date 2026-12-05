@@ -105,6 +105,12 @@ def test_reporte_secciones_y_alertas(tmp_path, tablas_minimas):
     assert (tmp_path / "maduras.csv").exists() and (tmp_path / "corridas.csv").exists()
 
 
+def test_reporte_muestra_lo_pendiente(tmp_path, tablas_minimas):
+    html = generar_reporte(tablas_minimas, tmp_path, TIEMPO, ["Corte PROVISORIO en base_9s"]).read_text()
+    assert "PENDIENTE" in html and "Corte PROVISORIO en base_9s" in html
+    assert "PENDIENTE" not in generar_reporte(tablas_minimas, tmp_path, TIEMPO).read_text()
+
+
 def test_reporte_uso_del_presupuesto(tmp_path, tablas_minimas):
     """Un mes corto no es un error: se muestra cuánto del presupuesto usó (40 s de 900)."""
     html = generar_reporte(tablas_minimas, tmp_path, TIEMPO).read_text()

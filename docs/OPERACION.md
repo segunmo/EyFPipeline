@@ -14,7 +14,7 @@ make subir MES=202007 → gs://<prefijo>-entrada/input/202007.csv
 2. `gcloud auth login` y `gcloud auth application-default login`, con la cuenta que tiene `owner` en el proyecto.
 3. `gcloud config set project <id-del-proyecto>`.
 4. Copiar `infra/terraform/bootstrap/terraform.tfvars.example` y `infra/terraform/main/terraform.tfvars.example` a `terraform.tfvars` en cada carpeta y completarlos. Están en `.gitignore`: **no se commitean**.
-5. `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`. Para sembrar hace falta, además, el crudo en `data/competencia_02_crudo.csv.gz` y los modelos en `data/modelos_baseline_equipo/`.
+5. `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`. Para sembrar hace falta, además, el crudo en `data/competencia_02_crudo.csv.gz`. Los modelos de producción vienen en el repo (`experimentos/base/`).
 6. `make chequear` tiene que decir `ok`.
 7. `make tf-init`, si la infraestructura ya existe (otro integrante la levantó).
 
@@ -41,7 +41,7 @@ Crean, cambian o borran cosas en el proyecto:
 | `make reprocesar-nube MES=202003` | libera el ledger y relanza el job (sin volver a subir el archivo) |
 | `make reset-nube` | vuelve los datos a 2019 (borra todo lo de 2020; no toca los modelos) |
 | `make destruir` | borra toda la infra menos el bucket de modelos y el estado de Terraform |
-| `make entrenar ETAPA=publicar_baseline` | un job de Cloud Batch en una VM spot, con la misma imagen |
+| `make entrenar ETAPA=<etapa>` | un job de Cloud Batch en una VM spot, con la misma imagen |
 
 ## 3. Si algo sale mal
 

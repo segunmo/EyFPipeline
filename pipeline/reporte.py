@@ -95,7 +95,16 @@ def _resultados(maduras: pd.DataFrame) -> str:
     return f"<h2>Resultados con clase</h2>{grafico}{_tabla(maduras)}"
 
 
-def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiempo) -> Path:
+def _avisos(avisos: list[str]) -> str:
+    """Lo que está pendiente de decidir (por ejemplo, un corte provisorio): va arriba de todo."""
+    if not avisos:
+        return ""
+    items = "".join(f"<li>{a}</li>" for a in avisos)
+    return f"<div style='border:2px solid #c00;padding:4px 12px;margin:8px 0'><b>PENDIENTE</b><ul>{items}</ul></div>"
+
+
+def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiempo,
+                    avisos: list[str] | None = None) -> Path:
     destino = Path(destino)
     destino.mkdir(parents=True, exist_ok=True)
     for nombre, df in tablas.items():
@@ -105,7 +114,7 @@ def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiem
     html = ("<!doctype html><html lang='es'><head><meta charset='utf-8'><title>Pipeline churn — reporte</title>"
             "<style>body{font-family:sans-serif;max-width:1100px;margin:auto}"
             "table{border-collapse:collapse;font-size:12px}td,th{border:1px solid #ccc;padding:2px 6px}</style>"
-            f"</head><body><h1>Pipeline churn — reporte acumulativo</h1>{cuerpo}</body></html>")
+            f"</head><body><h1>Pipeline churn — reporte acumulativo</h1>{_avisos(avisos or [])}{cuerpo}</body></html>")
     ruta = destino / "index.html"
     ruta.write_text(html, encoding="utf-8")
     return ruta

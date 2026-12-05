@@ -1,6 +1,6 @@
 # 0011. Estrategias del esqueleto: el LightGBM baseline con 6 semillas y con 1
 
-- Estado: Aceptado
+- Estado: Reemplazado por 0019
 - Fecha: 2026-11-26
 - Decidió: el alumno, a propuesta de Claude (diseño: `docs/superpowers/specs/2026-11-26-pipeline-arquitectura-design.md`)
 

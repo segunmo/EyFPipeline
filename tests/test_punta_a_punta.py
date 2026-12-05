@@ -20,7 +20,7 @@ def test_tres_meses(mundo):
     assert len(out) == mundo.filas_entrada(202003) and out["enviar"].sum() == 20
     maduras = pd.read_csv(mundo.ruta_reporte("maduras.csv"))
     assert set(maduras["foto_mes"]) == {202001}            # 202001 madura recién con 202003
-    assert set(maduras["estrategia"]) == {"baseline_6s", "baseline_1s"}
+    assert set(maduras["estrategia"]) == {"base_9s", "base_1s"}
     html = mundo.ruta_reporte("index.html").read_text()
     assert "Resultados con clase" in html and "202003" in html
     assert json.loads(mundo.al.datos.leer_bytes("ledger/202003.json"))["estado"] == "ok"

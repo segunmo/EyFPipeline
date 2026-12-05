@@ -7,8 +7,8 @@ def test_sin_etapa():
 
 
 def test_despacha(monkeypatch):
-    import fabrica.publicar_baseline as etapa
+    import fabrica.publicar_base as etapa
     llamado = []
     monkeypatch.setattr(etapa, "main", lambda argv: llamado.append(argv) or 0)
-    assert main(["publicar_baseline", "--version", "v9"]) == 0
+    assert main(["publicar_base", "--version", "v9"]) == 0
     assert llamado == [["--version", "v9"]]

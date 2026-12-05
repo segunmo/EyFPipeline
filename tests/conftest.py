@@ -99,7 +99,7 @@ class Mundo:
         self.raiz = raiz
         self.tmp = raiz / "trabajo"
         self.al = Almacenes(*(Almacen(str(raiz / n)) for n in ("entrada", "datos", "modelos", "salidas")))
-        self.crudo = crudo_df(desde=201910)
+        self.crudo = crudo_df(desde=201901)  # los hist_* del FE necesitan la historia desde 201901
         ruta_crudo = raiz / "crudo.csv.gz"
         with gzip.open(ruta_crudo, "wt") as f:
             self.crudo.to_csv(f, index=False)
@@ -107,25 +107,25 @@ class Mundo:
 
         con = duckdb.connect()
         rutas = [self.al.datos.bajar(f"historia/reparado/foto_mes={m}/data.parquet", raiz / f"h{m}.parquet")
-                 for m in (201910, 201911, 201912)]
+                 for m in range(201901, 201913)]
         lista = ", ".join(f"'{r.as_posix()}'" for r in rutas)
         con.execute(f"CREATE VIEW historia AS SELECT * FROM read_parquet([{lista}], union_by_name=true)")
         X = calcular_features(con, "historia", [201912])
         con.close()
         y = np.random.default_rng(config.SEMILLA).integers(0, 2, size=len(X))
-        semillas = config.SEMILLAS_FINALES[:2]
+        semillas = config.SEMILLAS_BASE[:2]
         (raiz / "modelo").mkdir()
         archivos = {r.name: r for r in (entrenar_modelo_chico(X, y, s, raiz / "modelo") for s in semillas)}
         publicar_modelo(self.al.modelos, Manifiesto(
-            modelo_id="baseline_lgbm", version="v1", fe_version=FE_VERSION, meses_ajuste=[201912],
+            modelo_id="base_lgbm", version="v1", fe_version=FE_VERSION, meses_ajuste=[201912],
             semillas=semillas, features=list(X.columns),
             archivos={n: huella_archivo(r) for n, r in archivos.items()}, params={},
             commit="test", creado="test"), archivos)
 
         corte = {"tipo": "top_n", "n": 20}
-        self.cfg = ConfigProduccion(campeona="baseline_6s", estrategias={
-            "baseline_6s": Estrategia("baseline_6s", "promedio_lgbm", ["baseline_lgbm@v1"], corte, {}),
-            "baseline_1s": Estrategia("baseline_1s", "promedio_lgbm", ["baseline_lgbm@v1"], corte,
+        self.cfg = ConfigProduccion(campeona="base_9s", estrategias={
+            "base_9s": Estrategia("base_9s", "promedio_lgbm", ["base_lgbm@v1"], corte, {}),
+            "base_1s": Estrategia("base_1s", "promedio_lgbm", ["base_lgbm@v1"], corte,
                                       {"semillas": [semillas[0]]})},
             tiempo=Tiempo(limite_s=900, margen_s=720, objetivo_uso_s=600))
         for m in self.MESES_INPUT:

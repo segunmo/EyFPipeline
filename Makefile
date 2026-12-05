@@ -2,7 +2,7 @@
 # (o los que digan las variables EYF_ENTRADA/EYF_DATOS/EYF_MODELOS/EYF_SALIDAS).
 PY := .venv/bin/python
 
-.PHONY: test test-todo sembrar publicar-baseline paridad simular reset reprocesar estado tablero
+.PHONY: test test-todo sembrar publicar-base simular reset reprocesar estado tablero
 
 test:               ## tests rápidos (sin data/)
 	$(PY) -m pytest -q -m "not datos"
@@ -13,11 +13,8 @@ test-todo:          ## todos los tests, incluidos los que leen data/ (~4 min)
 sembrar:            ## historia 2019 + input/ simulados 202001–202006 (desde data/competencia_02_crudo.csv.gz)
 	$(PY) -m pipeline.sembrar
 
-publicar-baseline:  ## los 6 LightGBM del baseline al catálogo como baseline_lgbm@v1
-	$(PY) -m fabrica.publicar_baseline
-
-paridad:            ## la tubería nueva reproduce la ganancia del baseline en 201910
-	$(PY) -m pipeline.verificar_paridad
+publicar-base:      ## los 9 LightGBM de experimentos/base/ al catálogo como base_lgbm@v1 (ADR 0019)
+	$(PY) -m fabrica.publicar_base
 
 simular:            ## procesa 202001 → 202006 de a uno
 	$(PY) -m pipeline.operar simular

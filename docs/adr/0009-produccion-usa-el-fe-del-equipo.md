@@ -1,6 +1,6 @@
 # 0009. Producción usa el FE del equipo tal cual; no hay reglas nuevas para 2020
 
-- Estado: Aceptado
+- Estado: Aceptado (modificado por 0019: el FE del equipo ahora es el de `experimentos/base/`)
 - Fecha: 2026-11-26
 - Decidió: el alumno, a propuesta de Claude (diseño: `docs/superpowers/specs/2026-11-26-pipeline-arquitectura-design.md`)
 

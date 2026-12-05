@@ -77,7 +77,7 @@ sequenceDiagram
         JOB->>IN: bajar el CSV
         JOB->>JOB: validar_entrada → reparar
         JOB->>D: historia (crudo + reparado), clase de m−2 y m−1
-        JOB->>D: bajar m−2, m−1, m → features (FE del equipo)
+        JOB->>D: bajar la historia 201901…m → features (FE del equipo, ADR 0019)
         JOB->>D: drift (PSI) contra 201912 y m−1
         JOB->>M: cargar modelos (chequea sha256, fe_version, meses)
         JOB->>D: scores de cada estrategia
@@ -98,7 +98,7 @@ Los pasos y por qué existen:
 | 2 | `reparar` | detecta columnas faltantes, en cero, en nulo, con tipos raros o de más; las lleva a nulo y lo anota. **Nunca falla** (ADR 0008) |
 | 3 | `agregar_historia` | guarda el mes tal como llegó y la versión reparada (la que lee el FE) |
 | 4 | `reconstruir_clase` | con el mes nuevo se conoce BAJA_1 de m−1 y la clase completa de m−2 |
-| 5 | `features` | lags y deltas 1 y 2 con el **mismo código** que el entrenamiento (ADR 0009) |
+| 5 | `features` | el FE del equipo (`equipo-v2`, 1.514 columnas): lags, deltas, negocio, macro y agregados sobre **toda** la historia del cliente, con el **mismo código** que el entrenamiento (ADR 0009, 0019) |
 | 6 | `drift` | PSI de cada variable contra 201912 y contra el mes anterior |
 | 7 | `puntuar` | cada estrategia de `produccion.yaml` puntúa a todos los clientes |
 | 8 | `elegir` | la campeona define `probabilidad` y `enviar` en `churn_<m>.csv` |

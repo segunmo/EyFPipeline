@@ -1,7 +1,7 @@
 # --- Nube (parte 2): lo incluye el Makefile ----------------------------------------
 # Los nombres salen de `terraform output`, nunca escritos a mano. Requisitos: gcloud, terraform,
 # `gcloud auth login` y `gcloud auth application-default login` (make chequear lo verifica).
-# OJO: levantar, destruir, imagen, sembrar-nube, publicar-baseline-nube, subir, simular-nube,
+# OJO: levantar, destruir, imagen, sembrar-nube, publicar-base-nube, subir, simular-nube,
 # reset-nube, reprocesar-nube y entrenar CREAN, CAMBIAN o BORRAN cosas en el proyecto.
 # Solo leen: chequear, tf-init, plan, estado-nube, tablero-nube, logs.
 TF_BOOT := terraform -chdir=infra/terraform/bootstrap
@@ -12,7 +12,7 @@ NUBE = EYF_ENTRADA=gs://$(call out,bucket_entrada) EYF_DATOS=gs://$(call out,buc
 MAQUINA ?= e2-standard-8
 
 .PHONY: chequear tf-init plan levantar destruir imagen imagen-build sembrar-nube \
-	    publicar-baseline-nube subir simular-nube reset-nube reprocesar-nube estado-nube \
+	    publicar-base-nube subir simular-nube reset-nube reprocesar-nube estado-nube \
 	    tablero-nube logs entrenar
 
 chequear:           ## verifica herramientas y credenciales, y dice qué falta
@@ -37,7 +37,7 @@ levantar: chequear  ## CREA todo: bootstrap, registry, imagen, resto, siembra y 
 	$(TF) apply -target=google_artifact_registry_repository.pipeline
 	$(MAKE) imagen-build
 	$(TF) apply
-	$(MAKE) sembrar-nube publicar-baseline-nube
+	$(MAKE) sembrar-nube publicar-base-nube
 
 imagen-build:       ## construye y publica la imagen con Cloud Build (linux/amd64, ADR 0015)
 	gcloud builds submit --region $(call out,region) --config cloudbuild.yaml \
@@ -53,8 +53,8 @@ destruir: chequear  ## BORRA todo menos el bucket de modelos y el tfstate
 sembrar-nube:       ## historia 2019 al bucket de datos (desde data/ local)
 	$(NUBE) $(PY) -m pipeline.sembrar
 
-publicar-baseline-nube:  ## los 6 LightGBM al catálogo del bucket de modelos
-	$(NUBE) $(PY) -m fabrica.publicar_baseline
+publicar-base-nube: ## los 9 LightGBM de experimentos/base/ al catálogo del bucket de modelos
+	$(NUBE) $(PY) -m fabrica.publicar_base
 
 subir:              ## make subir MES=202007 [ARCHIVO=ruta.csv]: dispara el pipeline
 	gcloud storage cp $(or $(ARCHIVO),work/simulacion/input/$(MES).csv) gs://$(call out,bucket_entrada)/input/$(MES).csv
@@ -77,7 +77,7 @@ tablero-nube:       ## baja el reporte y lo abre
 logs:               ## make logs MES=202003: las líneas del job para ese mes
 	gcloud logging read 'resource.type="cloud_run_job" AND textPayload:"[$(MES)]"' --limit 200 --format 'value(textPayload)' --order asc
 
-entrenar:           ## make entrenar ETAPA=publicar_baseline [MAQUINA=e2-standard-8]: Batch en spot
+entrenar:           ## make entrenar ETAPA=<etapa> [MAQUINA=e2-standard-8]: Batch en spot
 	IMAGEN=$(call out,imagen) ETAPA=$(ETAPA) MAQUINA=$(MAQUINA) SA_FABRICA=$(call out,sa_fabrica) \
 	BUCKET_ENTRADA=$(call out,bucket_entrada) BUCKET_DATOS=$(call out,bucket_datos) \
 	BUCKET_MODELOS=$(call out,bucket_modelos) BUCKET_SALIDAS=$(call out,bucket_salidas) \

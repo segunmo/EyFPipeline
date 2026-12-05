@@ -17,18 +17,39 @@
 -->
 <script id="tiempos" type="application/json">
 {
-  "fuente": "work/local/datos/corridas/ — make simular 202001–06 con el baseline v1 en una MacBook M4; promedio de los 6 meses",
-  "medido_el": "2026-11-28",
+  "fuente": "work/local/datos/corridas/ — make simular 202001–06 con el FE equipo-v2 y los 9 modelos de experimentos/base/ en una MacBook M4; promedio de los 6 meses (crece ~10 s por mes de historia en features)",
+  "medido_el": "2026-12-05",
   "nota": "En Cloud Run todavía no se midió un mes real (T3). Las latencias de la nube y los pasos reclamar y cerrar son estimaciones.",
-  "limites_s": {"limite": 900, "margen": 720, "objetivo_uso": 600, "timeout_job": 1800},
-  "limites_adr": "0018",
-  "latencias_estimadas_s": {"notificacion_pubsub": 2, "eventarc_workflow": 3, "arranque_job": 25},
-  "pasos_s": {
-    "reclamar": 0.2, "validar_entrada": 5.75, "reparar": 0.8, "agregar_historia": 1.2,
-    "reconstruir_clase": 0.54, "features": 2.85, "drift": 2.43, "puntuar": 146.94,
-    "elegir": 0.32, "madurar": 1.64, "reporte": 0.45, "cerrar": 0.3
+  "limites_s": {
+    "limite": 900,
+    "margen": 720,
+    "objetivo_uso": 600,
+    "timeout_job": 1800
   },
-  "pasos_estimados": ["reclamar", "cerrar"]
+  "limites_adr": "0018",
+  "latencias_estimadas_s": {
+    "notificacion_pubsub": 2,
+    "eventarc_workflow": 3,
+    "arranque_job": 25
+  },
+  "pasos_s": {
+    "reclamar": 0.2,
+    "validar_entrada": 5.41,
+    "reparar": 0.74,
+    "agregar_historia": 1.17,
+    "reconstruir_clase": 0.49,
+    "features": 93.85,
+    "drift": 2.33,
+    "puntuar": 51.84,
+    "elegir": 0.28,
+    "madurar": 1.3,
+    "reporte": 0.4,
+    "cerrar": 0.3
+  },
+  "pasos_estimados": [
+    "reclamar",
+    "cerrar"
+  ]
 }
 </script>
 <script id="arquitectura" type="application/json">
@@ -45,14 +66,15 @@
     "0008": {"archivo": "0008-validacion-minima-un-paso-reparar-que.md", "titulo": "Validación mínima + un paso reparar que no falla", "estado": "Aceptado"},
     "0009": {"archivo": "0009-produccion-usa-el-fe-del-equipo.md", "titulo": "Producción usa el FE del equipo tal cual", "estado": "Aceptado"},
     "0010": {"archivo": "0010-estrategias-como-modulos-produccion-yaml-en.md", "titulo": "Estrategias como módulos, produccion.yaml en git y chequeo de manifiesto", "estado": "Aceptado"},
-    "0011": {"archivo": "0011-estrategias-del-esqueleto-el-lightgbm-baseline.md", "titulo": "Estrategias del esqueleto: el LightGBM baseline con 6 semillas y con 1", "estado": "Aceptado"},
+    "0011": {"archivo": "0011-estrategias-del-esqueleto-el-lightgbm-baseline.md", "titulo": "Estrategias del esqueleto: el LightGBM baseline con 6 semillas y con 1", "estado": "Reemplazado por 0019"},
     "0012": {"archivo": "0012-la-fabrica-de-modelos-corre-en.md", "titulo": "La fábrica de modelos corre en Cloud Batch, en VM spot, con la misma imagen", "estado": "Aceptado"},
     "0013": {"archivo": "0013-proyecto-gcp-personal-en-us-central1.md", "titulo": "Proyecto GCP personal en us-central1; los integrantes como owners", "estado": "Aceptado"},
     "0014": {"archivo": "0014-el-reporte-es-un-html-estatico.md", "titulo": "El reporte es un HTML estático y CSV en un bucket privado", "estado": "Aceptado"},
     "0015": {"archivo": "0015-la-imagen-se-construye-con-cloud.md", "titulo": "La imagen se construye con Cloud Build (linux/amd64)", "estado": "Aceptado"},
     "0016": {"archivo": "0016-duckdb-lee-archivos-locales.md", "titulo": "DuckDB lee archivos locales: el job baja de GCS lo que necesita", "estado": "Aceptado"},
-    "0017": {"archivo": "0017-eventarc-sin-dead-letter.md", "titulo": "Eventarc maneja la suscripción: no hay tema dead-letter", "estado": "Propuesto"},
-    "0018": {"archivo": "0018-tiempo-hasta-15-min-por-mes.md", "titulo": "Tiempo: hasta 15 min por mes, con 12 de trabajo planificado", "estado": "Aceptado"}
+    "0017": {"archivo": "0017-eventarc-sin-dead-letter.md", "titulo": "Eventarc maneja la suscripción: no hay tema dead-letter", "estado": "Aceptado"},
+    "0018": {"archivo": "0018-tiempo-hasta-15-min-por-mes.md", "titulo": "Tiempo: hasta 15 min por mes, con 12 de trabajo planificado", "estado": "Aceptado"},
+    "0019": {"archivo": "0019-produccion-usa-el-fe-y-los-modelos-de-experimentos-base.md", "titulo": "Producción usa el FE y los modelos de experimentos/base/", "estado": "Aceptado"}
   },
   "zonas": [
     {"id": "laptop", "titulo": "Laptop de un integrante", "x": 20, "y": 120, "w": 220, "h": 190, "estilo": "afuera"},
@@ -79,7 +101,7 @@
      "permisos": [{"texto": "`roles/pubsub.publisher` sobre `meses-nuevos`", "tf": "google_pubsub_topic_iam_member.gcs_publica"}]},
     {"id": "pubsub", "cat": "eventos", "tipo": "Pub/Sub topic", "titulo": "meses-nuevos", "sub": "al menos una vez",
      "x": 640, "y": 175, "w": 150, "h": 70, "nombre": "meses-nuevos",
-     "que": "La cola. Entrega cada mensaje al menos una vez: el mismo evento puede llegar dos veces, y por eso existe el ledger (ADR 0004). No hay tema dead-letter (ADR 0017, Propuesto).",
+     "que": "La cola. Entrega cada mensaje al menos una vez: el mismo evento puede llegar dos veces, y por eso existe el ledger (ADR 0004). No hay tema dead-letter (ADR 0017).",
      "recurso": "meses-nuevos", "terraform": ["google_pubsub_topic.meses_nuevos"], "archivos": ["infra/terraform/main/eventos.tf"], "adr": ["0001", "0004", "0017"], "permisos": []},
     {"id": "eventarc", "cat": "eventos", "tipo": "Eventarc trigger", "titulo": "mes-nuevo", "sub": "messagePublished",
      "x": 810, "y": 175, "w": 150, "h": 70, "nombre": "mes-nuevo",
@@ -212,13 +234,13 @@
      "que": "Con el mes nuevo se conoce BAJA_1 de m−1 y la clase completa de m−2. Escribe `historia/clase` de m−2, m−1 y m.",
      "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "historia/clase/foto_mes=…/"}], "adr": ["0002"]},
     {"id": "features", "funcion": "_features", "archivo": "comun/features.py",
-     "que": "Baja m−2, m−1 y m y calcula el FE del equipo con DuckDB: el mismo código que usa la fábrica para entrenar.",
-     "toca": [{"nodo": "datos", "modo": "lee", "ruta": "historia/reparado/ (m−2, m−1, m)"}], "adr": ["0009", "0016"]},
+     "que": "Baja toda la historia reparada, de 201901 a m, y calcula el FE del equipo (`equipo-v2`, 1.514 columnas) con DuckDB: lags, deltas, negocio, macro y los `hist_*` sobre toda la historia del cliente. Es el mismo código que usa la fábrica. Si falta un mes de la historia o el macro del mes, falla.",
+     "toca": [{"nodo": "datos", "modo": "lee", "ruta": "historia/reparado/ (201901 … m)"}], "adr": ["0009", "0016", "0019"]},
     {"id": "drift", "funcion": "_drift", "archivo": "pipeline/drift.py",
      "que": "PSI de cada variable contra 201912 (el último mes sembrado) y contra el mes anterior.",
      "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "metricas/drift/foto_mes=<m>/"}], "adr": []},
     {"id": "puntuar", "funcion": "_puntuar", "archivo": "pipeline/estrategias/",
-     "que": "Cada estrategia de `produccion.yaml` puntúa a todos los clientes. Cada modelo se baja una vez y se verifica su manifiesto (sha256, `fe_version`, meses de ajuste). Hoy es casi todo el tiempo del mes.",
+     "que": "Cada estrategia de `produccion.yaml` puntúa a todos los clientes. Cada modelo se baja una vez y se verifica su manifiesto (sha256, `fe_version`, meses de ajuste). Con los 9 modelos de 1.067 árboles tarda alrededor de 1 minuto.",
      "toca": [{"nodo": "modelos", "modo": "lee", "ruta": "catalogo/<id>/<version>/"}, {"nodo": "datos", "modo": "escribe", "ruta": "scores/foto_mes=<m>/estrategia=…/"}], "adr": ["0010", "0011"]},
     {"id": "elegir", "funcion": "_elegir", "archivo": "pipeline/produccion.py",
      "que": "La campeona de `produccion.yaml` define `probabilidad`, `enviar` y `ranking` en la salida del mes.",
@@ -738,7 +760,7 @@ function pasosDelJob(mes, o = {}) {
       beat.inicio = (st) => { st.ledger[mes] = "ok"; };
     } else if (o.falla === p.id) {
       b.push({ ...beat, s: 3, color: "rojo", toca: [{ nodo: "modelos", modo: "lee", ruta: "catalogo/<id>/<version>/" }],
-        logFin: [["job", "ERROR", `[${mes}] FALLÓ en ${p.id}: ModeloInvalido('baseline_lgbm@v1: … no coincide con el sha256 del manifiesto')`],
+        logFin: [["job", "ERROR", `[${mes}] FALLÓ en ${p.id}: ModeloInvalido('base_lgbm@v1: … no coincide con el sha256 del manifiesto')`],
               ["nota", "INFO", "ledger.marcar(fallido, paso=puntuar): no se escribió output/churn_<m>.csv, porque elegir corre después de puntuar todas las estrategias"]],
         falla: true, fin: (st) => { st.ledger[mes] = "fallido"; st.marcas.job = "fallido"; } });
       return b;
@@ -760,7 +782,7 @@ const ESCENARIOS = {
   normal: {
     titulo: "1 · Un mes normal",
     desc: "Se sube `input/202007.csv`. El evento recorre la cola hasta el workflow, que lanza el job. El job corre sus 12 pasos y deja la salida, el reporte y el ledger en `ok`.",
-    mirar: ["El reloj arranca con la creación del objeto, no cuando arranca el job.", "`puntuar` es casi todo el tiempo del mes (7 predicciones LightGBM de 2.689 árboles).", "Cada paso lee o escribe un bucket distinto: mirá los puntos que viajan por las flechas."],
+    mirar: ["El reloj arranca con la creación del objeto, no cuando arranca el job.", "`features` (los `hist_*` sobre toda la historia, crece con cada mes) y `puntuar` (9 LightGBM de 1.067 árboles) son casi todo el tiempo del mes.", "Cada paso lee o escribe un bucket distinto: mirá los puntos que viajan por las flechas."],
     ledger: { 202006: "ok" },
     beats: () => [...cadena(`input/${MES}.csv`, MES, `make subir MES=${MES} → gcloud storage cp … gs://<prefijo>-entrada/input/${MES}.csv`),
       lanzar(MES), ...pasosDelJob(MES), vuelta(MES),

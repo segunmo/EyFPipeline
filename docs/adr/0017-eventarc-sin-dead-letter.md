@@ -1,6 +1,6 @@
 # 0017. Eventarc maneja la suscripción: no hay tema dead-letter
 
-- Estado: Propuesto (lo aprueba el alumno antes del primer apply)
+- Estado: Aceptado (el alumno lo confirmó el 2026-12-05: no se usa dead-letter queue)
 - Fecha: 2026-11-28
 - Decidió: Claude, al escribir el Terraform; a confirmar por el alumno
 - Modifica: ADR 0001, que preveía un tema `meses-nuevos-dlq`

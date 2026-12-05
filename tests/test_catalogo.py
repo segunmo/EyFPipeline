@@ -69,14 +69,25 @@ def test_modelo_inexistente(almacenes_tmp, tmp_path):
         cargar_modelo(almacenes_tmp.modelos, "nada@v9", tmp_path)
 
 
-@pytest.mark.datos
-def test_publicar_baseline_real(almacenes_tmp, tmp_path):
+def test_publicar_base_real(almacenes_tmp, tmp_path):
+    """Los 9 modelos de experimentos/base/ (están en git) se publican y se cargan con su manifiesto."""
     from comun import config
-    from fabrica.publicar_baseline import publicar_baseline
-    if not config.MODELOS_BASELINE.exists():
-        pytest.skip("faltan los modelos del baseline en data/")
-    publicar_baseline(almacenes_tmp.modelos, config.MODELOS_BASELINE, "v1")
-    m, rutas = cargar_modelo(almacenes_tmp.modelos, "baseline_lgbm@v1", tmp_path / "b")
-    assert m.semillas == config.SEMILLAS_FINALES and len(rutas) == 6
-    assert m.meses_ajuste == list(range(201903, 201909))
-    assert len(m.features) == 762 and "numero_de_cliente" in m.features  # DESVÍO D5
+    from fabrica.publicar_base import publicar_base
+    publicar_base(almacenes_tmp.modelos, config.BASE_EQUIPO, "v1")
+    m, rutas = cargar_modelo(almacenes_tmp.modelos, "base_lgbm@v1", tmp_path / "b")
+    assert m.semillas == config.SEMILLAS_BASE and len(rutas) == 9
+    assert m.meses_ajuste == list(range(201903, 201911))                   # DESVÍO D11
+    assert len(m.features) == 1514 and "numero_de_cliente" in m.features  # DESVÍO D5
+
+
+def test_publicar_base_rechaza_un_modelo_cambiado(almacenes_tmp, tmp_path):
+    import shutil
+
+    from comun import config
+    from fabrica.publicar_base import publicar_base
+    copia = tmp_path / "base"
+    shutil.copytree(config.BASE_EQUIPO, copia, ignore=shutil.ignore_patterns("*.ipynb"))
+    with open(copia / "trial7_seed2026.txt", "a") as f:
+        f.write("\n")
+    with pytest.raises(ValueError, match="trial7_seed2026.txt"):
+        publicar_base(almacenes_tmp.modelos, copia, "v1")

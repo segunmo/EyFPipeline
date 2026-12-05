@@ -16,7 +16,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | # | Tarea | Depende de | Estado |
 |---|---|---|---|
 | T1 | Simulación animada de la arquitectura (HTML) | — (se actualiza al cerrar T3) | hecha (2026-12-05) |
-| T2 | Pasar producción al baseline nuevo del equipo (`experimentos/base/`) | — | pendiente |
+| T2 | Pasar producción al baseline nuevo del equipo (`experimentos/base/`) | — | hecha (2026-12-05, ADR 0019); pasos 7–8 diferidos |
 | T3 | Capacidad de cómputo: ¿alcanza un Cloud Run Job de 8 vCPU? | mediciones de T2 | pendiente |
 | T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | T4a hecha (2026-12-05, ADR 0018); T4b pendiente |
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente |
@@ -28,11 +28,11 @@ Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T
 | # | Pregunta | Tarea |
 |---|---|---|
 | Q1 | **Decidido (2026-12-05):** cada mes usa de verdad ≥ 10 min de los 15. Si la inferencia ya los ocupa, bien. Si sobra tiempo, se usa para reentrenar (T5); Optuna no entra en la ventana. Nada de esperas de relleno. | T4, T5 |
-| Q2 | ¿Los modelos de Pedro (`trial7_seed*.txt`) se usan tal cual, o la fábrica los reentrena de forma determinista? ¿O las dos cosas: tal cual ya, reentreno después? | T2 |
-| Q3 | Corte de envíos del baseline nuevo: ¿top-N fijo (hoy 4.500), el corte de octubre del trial (3.286), o una proporción? Tiene que fijarse **antes** de mirar 2020. | T2 |
-| Q4 | ¿Se mantiene el baseline v1 como segunda estrategia (comparación en el reporte) o se reemplaza del todo? Si se mantiene, producción tiene que soportar dos versiones de FE. | T2 |
+| Q2 | **Decidido (2026-12-05):** los modelos de Pedro (`trial7_seed*.txt`) se usan **tal cual** por ahora. Si hace falta corregirlos (determinismo, `numero_de_cliente`/`foto_mes` como features), se ve después. | T2 |
+| Q3 | **Abierta, con un valor provisorio (2026-12-05):** el corte de envíos no se define todavía. Si hace falta un valor para que corra, se usa uno provisorio, marcado como PENDIENTE en `produccion.yaml` y en el reporte. El definitivo se fija **antes** de mirar 2020. | T2 |
+| Q4 | **Decidido (2026-12-05):** el v1 **no** se mantiene. El FE pasa a ser el de Pedro (`experimentos/base/fe_base.py`) y se actualiza `comun/features.py`. Puede haber varias estrategias, pero todas con el mismo FE: producción soporta una sola versión de FE. | T2 |
 | Q5 | **Decidido (2026-12-05):** todas las *decisiones* (FE, hiperparámetros, rondas, ventana de meses, corte, campeona) se toman solo con 2019. El pipeline puede reentrenar en la ventana aplicando esa receta fija a los meses que ya maduraron, incluidos los de 2020, con la clase que reconstruye el propio pipeline. Hay que reescribir la regla de meses de `CLAUDE.md` en ese sentido, con un ADR aprobado por el alumno. | T5 |
-| Q6 | ¿Los `.txt` de modelos en `experimentos/base/` se quedan en git? `CLAUDE.md` dice que no van modelos en el repo (son ~128 MB). Hablarlo con Pedro. | T2 |
+| Q6 | **Decidido (2026-12-05):** los 9 `.txt` de `experimentos/base/` ya estaban pusheados (`87a473f`, en `origin/main`), así que se quedan. Es una excepción anotada en `CLAUDE.md`: los modelos nuevos no van a git. | T2 |
 
 ---
 
@@ -71,7 +71,7 @@ Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T
 - **Chequeo cruzado:** no es manual; lo hace `tests/test_simulacion.py`. Controla que (1) cada `resource` de `infra/terraform/{main,bootstrap}` aparezca en un nodo o en un permiso y que la simulación no nombre recursos que no existen; (2) los nombres visibles (`meses-nuevos`, `mes-nuevo`, `despachar-mes`, `produccion`, `pipeline`, `eyf-pipeline`, `sa-*`) estén en la infra; (3) los archivos citados existan; (4) los pasos sean `reclamar` + `PASOS` + `cerrar`, en orden; (5) el índice de ADR y sus estados coincidan con `docs/adr/README.md`; (6) CPU, memoria y timeout del job coincidan con Terraform; (7) no haya cuentas de facturación ni los valores reales de `terraform.tfvars`. Se probó que falla quitando un recurso y cambiando el estado de un ADR.
 - **Lo que no es Terraform y se muestra igual:** Cloud Build (`cloudbuild.yaml` + `sa-build`), Cloud Batch (`infra/batch/entrenar.json.tpl`, lo crea `make entrenar`) y el agente de servicio de GCS. En la ficha dice "no lo crea Terraform".
 - **Tiempos:** son el promedio local de 202001–06 con el baseline v1 (`work/local/datos/corridas/`). `reclamar`, `cerrar` y las tres latencias de la nube (notificación, Eventarc + workflow, arranque del job) son **estimadas** y en el Gantt aparecen rayadas. T3 tiene que reemplazarlas con mediciones de Cloud Run.
-- **Verificado en Chrome headless:** los 5 escenarios corren completos sin errores de JS (modo `#…&instantaneo`), con capturas en tema claro, oscuro y con zoom sobre el job. **No se probó en Safari:** falta abrirlo una vez a mano. Usa `color-mix()` y `auto-start-reverse`, que piden Safari ≥ 16.2.
+- **Verificado en Chrome headless:** los 5 escenarios corren completos sin errores de JS (modo `#…&instantaneo`), con capturas en tema claro, oscuro y con zoom sobre el job. El alumno la abrió y funciona bien (2026-12-05). Usa `color-mix()` y `auto-start-reverse`, que piden Safari ≥ 16.2.
 - **Pendientes para T4a:** cuando el ADR nuevo reemplace al 0005, hay que cambiar `limites_s.objetivo_vigente` y `limite_vigente_adr` en el bloque `tiempos`. El test obliga a actualizar el estado del 0005 en el índice de la simulación, pero no el límite.
 
 ---
@@ -105,7 +105,7 @@ Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T
 ### Pasos
 
 1. **Comparar** `fe_base.py` con `comun/features.py` y `referencia/fe_duckdb/` y listar todas las diferencias. Las que choquen con `docs/baseline/` o las notas de la cátedra van a `docs/DESVIOS_BASELINE.md` (D10, D11…), con `# DESVÍO` en el código.
-2. **Conseguir de Pedro**, para verificar paridad: el parquet de FE que usó (`fe_20261202T230402_969624Z/competencia_02_202006_fe.parquet`), o al menos `integridad.json` y un par de meses. Sin eso, la paridad se verifica más débil: mismas predicciones en un mes con nuestro FE y con el suyo.
+2. ~~**Conseguir de Pedro**, para verificar paridad:~~ **No hace falta por ahora (decidido el 2026-12-05):** no se hace test de paridad contra el parquet de Pedro. Se mantiene un test de que el FE portado da las mismas columnas que `ensamble.json`. Texto original: el parquet de FE que usó (`fe_20261202T230402_969624Z/competencia_02_202006_fe.parquet`), o al menos `integridad.json` y un par de meses. Sin eso, la paridad se verifica más débil: mismas predicciones en un mes con nuestro FE y con el suyo.
 3. **Portar** el FE como `FE_VERSION = "equipo-v2"`, con el mismo código para siembra, fábrica y producción. Test de paridad contra el parquet de Pedro (mismas columnas, valores iguales o dentro de tolerancia en `hist_media`/`hist_pendiente`).
 4. **Catálogo**: `fabrica/publicar_baseline.py` (o una etapa nueva, `publicar_ensamble`) publica `baseline_lgbm@v2` con los 9 modelos, sus SHA-256 y el `fe_version` nuevo. Las huellas de referencia van a `referencia/` como el manifiesto v1.
 5. **Estrategias**: `pipeline/produccion.yaml` con la campeona nueva (por ejemplo `base_v2_9s`) y una segunda estrategia (Q4: el v1, o el v2 con 1 semilla). Corte según Q3.
@@ -119,6 +119,19 @@ Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T
 - Huellas iguales en dos corridas (`reset` en el medio).
 - HANDOFF §4.1 actualizado: el baseline vigente es el de `experimentos/base/`, y `docs/baseline/` queda como histórico.
 - ADR nuevo para el cambio de baseline y de FE (reemplaza o modifica 0009 y 0011).
+
+### Notas al cerrar (2026-12-05)
+
+- **Decisiones del alumno (Q2–Q4, Q6) y ADR 0019 aceptado.** El FE de Pedro reemplaza al v1 en producción; los 9 modelos se usan tal cual; no hay v1 ni test de paridad. El corte es provisorio.
+- **Paso 1, comparación:** las correcciones por mes son idénticas; lo que cambia es negocio (6), macro (10) y las 8 transformaciones con `hist_*`. La tabla completa está en el ADR 0019. Desvíos nuevos: D10–D13 en `docs/DESVIOS_BASELINE.md`.
+- **Paso 3, port:** `comun/features.py` (`FE_VERSION = "equipo-v2"`) y `comun/macro.py`. El FE exige la historia completa desde 201901 y el macro del mes. Tests (`tests/test_features.py`): las 1.514 columnas de `ensamble.json` en orden, sobre el esquema real; la semántica de `hist_*`, de negocio y de macro; varios meses juntos dan lo mismo que de a uno.
+- **Se probó una alternativa a la ventana** (`GROUP BY` sobre las filas del cliente hasta m): tardó lo mismo (150 s contra 152 s) y usó más memoria. Se quedó la ventana, que es la lógica de Pedro.
+- **Paso 4, catálogo:** `fabrica/publicar_base.py` publica `base_lgbm@v1` y verifica el sha256 (`referencia/modelos_base_manifiesto.csv`) y que las features de cada modelo sean las de `ensamble.json`. Los targets nuevos son `make publicar-base` y `make publicar-base-nube`. Se borraron `publicar_baseline.py`, `verificar_paridad.py` y `make paridad`.
+- **Paso 5, estrategias:** `base_9s` (campeona) y `base_1s`. El corte de top 4.500 es **PROVISORIO**: en `produccion.yaml` va `provisorio: true` y el reporte lo muestra en un recuadro "PENDIENTE". Q3 sigue abierta.
+- **Paso 6, medido en local** (M4, `make simular` 202001–06, dos corridas): los 6 meses `ok` las dos veces y **huellas idénticas** de `output/` y `scores/`. Total por mes: 130–191 s. `features` toma 93–143 s y crece unos 10 s por mes de historia (en 202009 se estima ~4 min el mes completo); `puntuar` ~52–61 s. El pico de memoria fue de 7,9–9,0 GB (el job de Cloud Run tiene 32 GiB). En la corrida 1, el total de 202006 dio 1.649 s porque la Mac se suspendió: los pasos sumaban 220 s. El ledger registra el tiempo de reloj, y así tiene que ser.
+- **Los resultados de 2020 se miran para monitorear, no para decidir:** el corte definitivo (Q3) se fija con 2019.
+- **Diferidos:** el paso 7 (reentreno determinista; Q2 lo dejó para después) y el paso 8 (variante sin `numero_de_cliente`/`foto_mes`, D5).
+- **Para T3:** el cuello de botella pasó de `puntuar` a `features`, y la memoria ronda los 9 GB. Cada mes baja toda la historia (unos 21 parquet en 202009, ~25 MB cada uno).
 
 ---
 
@@ -222,7 +235,7 @@ Actualizar todo lo que dice "5 min" o describe la operación:
 
 ## Pendientes sueltos (no son tareas grandes)
 
-- ADR 0017 (Eventarc sin dead-letter) sigue `Propuesto`: falta que el alumno lo apruebe o lo rechace.
+- ~~ADR 0017 (Eventarc sin dead-letter)~~: **aceptado** el 2026-12-05. No se usa dead-letter queue.
 - Invitar a Pedro Bosch y Pedro Franz como `owner` del proyecto de GCP, desde la consola.
 - Corrida real 202001–06 en la nube (`make simular-nube`): conviene hacerla con el v1 **antes** de T2, para tener la línea de base de tiempos de Cloud Run.
 - Avisar al equipo del desvío D9 (sigue pendiente desde la variante 1).

@@ -9,7 +9,8 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
-_SEMILLA = re.compile(r"seed_(\d+)\.txt$")
+# `..._seed_1977.txt` (fábrica, tests) o `trial7_seed1977.txt` (los modelos de experimentos/base/).
+_SEMILLA = re.compile(r"seed_?(\d+)\.txt$")
 
 
 def _archivos_por_semilla(rutas: dict) -> dict[int, object]:
