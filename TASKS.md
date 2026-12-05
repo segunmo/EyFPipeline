@@ -1,0 +1,209 @@
+# TASKS — tareas pendientes del pipeline
+
+Backlog para los agentes (o integrantes) que siguen. Cada tarea se puede tomar sola: dice qué hay que hacer, qué ya se sabe, qué tiene que decidir el alumno y cuándo está terminada.
+
+**Cómo usarlo**
+1. Antes de tomar una tarea: `CLAUDE.md`, `HANDOFF.md` y los ADR vigentes (`docs/adr/README.md`).
+2. Marcá la tarea `en curso` en la tabla de abajo, con la fecha.
+3. Si la tarea cambia cómo se construye u opera el pipeline, la decisión va en un ADR nuevo (`Propuesto`) y la aprueba el alumno antes de implementarla.
+4. Al terminar: la tarea pasa a `hecha`, se agrega una fila en la §12 "Estado" del `HANDOFF.md` y se anota lo aprendido en la tarea misma (sección "Notas al cerrar").
+
+Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada, todavía con el baseline v1).
+
+## Tablero
+
+| # | Tarea | Depende de | Estado |
+|---|---|---|---|
+| T1 | Simulación animada de la arquitectura (HTML) | — (se actualiza al cerrar T3) | pendiente |
+| T2 | Pasar producción al baseline nuevo del equipo (`experimentos/base/`) | — | pendiente |
+| T3 | Capacidad de cómputo: ¿alcanza un Cloud Run Job de 8 vCPU? | mediciones de T2 | pendiente |
+| T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | pendiente |
+| T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente |
+
+Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
+
+## Decisiones que necesitan al alumno (juntas acá para no perderlas)
+
+| # | Pregunta | Tarea |
+|---|---|---|
+| Q1 | **Decidido (2026-12-05):** cada mes usa de verdad ≥ 10 min de los 15. Si la inferencia ya los ocupa, bien. Si sobra tiempo, se usa para reentrenar (T5); Optuna no entra en la ventana. Nada de esperas de relleno. | T4, T5 |
+| Q2 | ¿Los modelos de Pedro (`trial7_seed*.txt`) se usan tal cual, o la fábrica los reentrena de forma determinista? ¿O las dos cosas: tal cual ya, reentreno después? | T2 |
+| Q3 | Corte de envíos del baseline nuevo: ¿top-N fijo (hoy 4.500), el corte de octubre del trial (3.286), o una proporción? Tiene que fijarse **antes** de mirar 2020. | T2 |
+| Q4 | ¿Se mantiene el baseline v1 como segunda estrategia (comparación en el reporte) o se reemplaza del todo? Si se mantiene, producción tiene que soportar dos versiones de FE. | T2 |
+| Q5 | **Decidido (2026-12-05):** todas las *decisiones* (FE, hiperparámetros, rondas, ventana de meses, corte, campeona) se toman solo con 2019. El pipeline puede reentrenar en la ventana aplicando esa receta fija a los meses que ya maduraron, incluidos los de 2020, con la clase que reconstruye el propio pipeline. Hay que reescribir la regla de meses de `CLAUDE.md` en ese sentido, con un ADR aprobado por el alumno. | T5 |
+| Q6 | ¿Los `.txt` de modelos en `experimentos/base/` se quedan en git? `CLAUDE.md` dice que no van modelos en el repo (son ~128 MB). Hablarlo con Pedro. | T2 |
+
+---
+
+## T1. Simulación animada de la arquitectura (HTML)
+
+**Objetivo.** Un HTML autocontenido que muestre cómo fluye un mes por el pipeline, para entender la arquitectura (el equipo, el examen, la presentación). No se conecta a nada: es una maqueta animada.
+
+**Dónde.** `docs/simulacion/pipeline.html`, un solo archivo, sin dependencias de red (se abre con doble clic, `file://`). Link desde `README.md` y `docs/arquitectura.md`.
+
+**Qué tiene que mostrar.** Los nombres salen de `infra/terraform/main/*.tf`, `nube.mk` y `docs/arquitectura.md`; verificalos ahí, no los inventes:
+- Producción: `make subir` → bucket `<prefijo>-entrada` (`input/<yyyymm>.csv`) → notificación de GCS → tema Pub/Sub `meses-nuevos` → trigger de Eventarc `mes-nuevo` → workflow `despachar-mes` (filtra el nombre del archivo) → Cloud Run Job `produccion` → buckets `<prefijo>-datos` (historia, ledger, scores, corridas), `<prefijo>-modelos` (catálogo, solo lectura), `<prefijo>-salidas` (`output/churn_<m>.csv`, reporte).
+- Dentro del job, los pasos de `pipeline/produccion.py`: reclamar → validar_entrada → reparar → agregar_historia → reconstruir_clase → features → drift → puntuar → elegir → madurar → reporte → cerrar.
+- Fábrica y soporte: Cloud Build (`sa-build`) → Artifact Registry `pipeline` (imagen `eyf`), Cloud Batch spot (`make entrenar`), las cuentas de servicio (`sa-produccion`, `sa-workflow`, `sa-eventarc`, `sa-fabrica`, `sa-build`), el presupuesto `eyf-pipeline`, el bucket de tfstate del bootstrap.
+
+**Interacción.**
+- Animación del "token" del mes recorriendo las piezas, con play/pausa/paso a paso y velocidad.
+- Zoom y paneo (rueda + arrastre, botones +/−/encuadrar). Al hacer zoom sobre el job se ven sus 12 pasos.
+- Clic en una pieza → panel lateral con: qué es, el nombre real del recurso, el archivo de Terraform que lo crea, el ADR que lo justifica, qué permisos tiene su cuenta de servicio.
+- Escenarios (selector): (1) mes normal; (2) archivo con otro nombre (`notas.txt`): el workflow lo ignora; (3) el mismo mes subido dos veces: el ledger frena el segundo job (ADR 0004); (4) un paso falla → `fallido` → `make reprocesar-nube`; (5) clase que madura dos meses después (`madurar`).
+- Una línea de tiempo con los segundos de cada paso. Los tiempos van en un objeto JSON al principio del archivo, para actualizarlos con las mediciones reales de T2/T3.
+
+**Criterios de aceptación.**
+- Se abre sin red en Chrome y Safari, y se lee en tema claro y oscuro.
+- Cada pieza nombrada existe en Terraform o en el código (chequeo cruzado manual, anotado en "Notas al cerrar").
+- No contiene IDs de proyecto, cuentas de facturación ni nombres reales de buckets: usa `<prefijo>`.
+- Texto en español rioplatense; términos técnicos en inglés.
+
+**Fuera de alcance.** Conectarse a GCP, leer el ledger real.
+
+**Al cerrar T3:** si la arquitectura cambia (más jobs, una VM), actualizar la simulación.
+
+
+---
+
+## T2. Pasar producción al baseline nuevo del equipo
+
+**Objetivo.** Que la estrategia campeona de producción sea el baseline nuevo de Pedro (`experimentos/base/`, commit `87a473f`), con el FE nuevo portado a `comun/` y verificado, y los modelos publicados en el catálogo.
+
+### Qué se sabe (leído el 2026-12-05)
+
+**El FE nuevo** (`experimentos/base/fe_base.py`, doc en `FEATURE_ENGINEERING_base.md`) es bastante más grande que el que portamos (`comun/features.py`, `FE_VERSION = "equipo-v1"`, 762 columnas):
+- Mismas correcciones por mes que el v1, más el cambio de signo de `mactivos_margen`.
+- **6 variables de negocio nuevas**: `c_payrroll` (sic), `m_payroll`, `m_prestamos`, `balance_net`, `ratio_prestamos_payroll`, `ratio_saldo_payroll`.
+- **10 indicadores macro hardcodeados** (`MACRO_DATA`, 201901–202012): `Riesgo_Pais`, `Empleo_Piv`, `IPC`, `PIB`, `Emae`, `TC`, `Consumo_Piv`, `RIPTE`, `Desempleo`, `Badlar`. Si llega un mes sin macro, falla. Cubre 202007–09, que son los meses de la clase.
+- **8 transformaciones por variable** (antes eran 4): `lag_1`, `lag_2`, `delta_1`, `delta_2` y, nuevas, `hist_max`, `hist_min`, `hist_media` y `hist_pendiente` (OLS contra el índice de mes). Usan **toda la historia del cliente hasta el mes actual inclusive**, sin ventana.
+- Salida: **1.514 columnas** de modelo (`ensamble.json` → `columnas`), con `numero_de_cliente` y `foto_mes` incluidos como features (mismo problema que el desvío D5).
+
+**Los modelos** (`ensamble.json` + 9 `trial7_seed*.txt`, ~14 MB cada uno):
+- Trial 7 de Optuna (estudio `base_v1_0_prueba4`): optimiza con 201903–08 y valida en 201909. LightGBM `binary`, `num_leaves` 116, `learning_rate` 0,01, **1.067 árboles**, `max_bin` 31.
+- Peso: BAJA_2 → 1,00002, BAJA_1 → 1,00001 (para la ganancia). Target: BAJA_1 + BAJA_2.
+- Final: 201903–201910, **9 semillas** (1977, 1978, 2000, 2001, 2003, 2007, 2004, 2005, 2026), con ajustes manuales (`min_sum_hessian_in_leaf` × 1,33, `min_gain_to_split` × 1,2). Cada semilla tardó ~10 min en la VM de Pedro.
+- **Sin** `deterministic=True` ni `force_row_wise=True`: no cumple la regla de determinismo del repo.
+- El final entrena con octubre, así que el ensamble **no tiene mes de evaluación limpio** en 2019. La única medición es la del trial con una semilla, entrenado con 201903–08: 201910, corte óptimo 3.286, ganancia 292.435.000, AUC 0,925.
+
+**Lo que choca con el código actual.**
+- `comun/catalogo.py` rechaza un modelo cuyo `fe_version` no sea **el** `FE_VERSION` del módulo. Hoy producción soporta una sola versión de FE a la vez. Si v1 y v2 tienen que convivir (Q4), hay que cambiar eso.
+- `comun/config.py` → `SEMILLAS_FINALES` tiene 6 semillas; el nuevo usa 9. Las semillas van solo en la configuración.
+- `hist_*` necesita toda la historia por cliente. La historia sembrada empieza en 201901 (`comun/meses.py` → `PRIMER_MES`) y en producción crece con cada mes, así que el FE de cada mes es más caro que el anterior. Alternativa: guardar agregados por cliente (max, min, suma, n y las sumas del OLS) y actualizarlos de a un mes. Así el costo de cada mes no crece con la historia, y es "estado entre meses", que la consigna valora. Requiere un test de paridad contra el cálculo completo.
+- `fe_base.py` lee y escribe rutas `/home/ds/...`. Al portarlo, eso pasa a configuración (regla 6 del HANDOFF).
+
+### Pasos
+
+1. **Comparar** `fe_base.py` con `comun/features.py` y `referencia/fe_duckdb/` y listar todas las diferencias. Las que choquen con `docs/baseline/` o las notas de la cátedra van a `docs/DESVIOS_BASELINE.md` (D10, D11…), con `# DESVÍO` en el código.
+2. **Conseguir de Pedro**, para verificar paridad: el parquet de FE que usó (`fe_20261202T230402_969624Z/competencia_02_202006_fe.parquet`), o al menos `integridad.json` y un par de meses. Sin eso, la paridad se verifica más débil: mismas predicciones en un mes con nuestro FE y con el suyo.
+3. **Portar** el FE como `FE_VERSION = "equipo-v2"`, con el mismo código para siembra, fábrica y producción. Test de paridad contra el parquet de Pedro (mismas columnas, valores iguales o dentro de tolerancia en `hist_media`/`hist_pendiente`).
+4. **Catálogo**: `fabrica/publicar_baseline.py` (o una etapa nueva, `publicar_ensamble`) publica `baseline_lgbm@v2` con los 9 modelos, sus SHA-256 y el `fe_version` nuevo. Las huellas de referencia van a `referencia/` como el manifiesto v1.
+5. **Estrategias**: `pipeline/produccion.yaml` con la campeona nueva (por ejemplo `base_v2_9s`) y una segunda estrategia (Q4: el v1, o el v2 con 1 semilla). Corte según Q3.
+6. **Medir** en local: `make simular` 202001–06 con el pipeline nuevo, tiempos por paso (en `corridas/`), pico de memoria y tamaño de la historia. Estos números alimentan T3.
+7. **Reentreno determinista (si Q2 lo pide)**: etapa de fábrica que reproduce el trial 7 con `deterministic=True` + `force_row_wise=True`, semillas desde config, en Cloud Batch spot (~90 min de CPU con 9 semillas). Huellas de dos corridas iguales. Esto es otro cambio, después de que lo de Pedro corra tal cual.
+8. **D5** (opcional, exploración): una variante sin `numero_de_cliente` ni `foto_mes` como estrategia aparte. Ceteris paribus: cambia solo ese eje.
+
+**Criterios de aceptación.**
+- Test de paridad del FE v2 en verde; tests existentes en verde.
+- `make simular` 202001–06 deja los 6 meses `ok` con el v2 como campeona, y el reporte compara las estrategias.
+- Huellas iguales en dos corridas (`reset` en el medio).
+- HANDOFF §4.1 actualizado: el baseline vigente es el de `experimentos/base/`, y `docs/baseline/` queda como histórico.
+- ADR nuevo para el cambio de baseline y de FE (reemplaza o modifica 0009 y 0011).
+
+---
+
+## T3. Capacidad de cómputo: ¿alcanza un Cloud Run Job de 8 vCPU?
+
+**Objetivo.** Decidir con mediciones, no a ojo, dónde corre producción, y dejarlo en un ADR con pros y contras.
+
+### Qué se sabe
+
+- Hoy: un Cloud Run Job, `task_count = 1`, **8 vCPU y 32 GiB** (`infra/terraform/main/variables.tf`), timeout 1.800 s. En Cloud Run, `/tmp` vive en memoria: lo que DuckDB y LightGBM bajan a disco local consume los mismos 32 GiB.
+- Medido en local (M4) con el baseline v1: 143–187 s por mes; puntuar (7 predicciones LightGBM de 2.689 árboles, en paralelo) es ~140 s. **En Cloud Run todavía no se midió un mes real** (la corrida 202001–06 en la nube está pendiente).
+- El v2 cambia el perfil: menos árboles por modelo (9 × 1.067 = 9.603, contra 7 × 2.689 = 18.823 hoy), pero el doble de columnas y un FE con `hist_*` sobre toda la historia. Puede que el cuello pase de puntuar al FE, y la memoria preocupa más que la CPU.
+
+### Pasos
+
+1. **Medir antes de decidir.** Con la imagen de T2 en la nube: `make simular-nube` 202001–06. Juntar de `corridas/` los tiempos por paso y, de Cloud Monitoring, la CPU y la memoria del job. Medir también la latencia de punta a punta: desde que se crea el objeto hasta el arranque del job (Eventarc + workflow + cold start + bajada de la imagen).
+2. **Comparar opciones** con esos números:
+
+| Opción | A favor | En contra |
+|---|---|---|
+| **A. Un job de Cloud Run, 8 vCPU / 32 GiB (hoy)** | Ya está andando; simple de operar y de explicar; se paga por segundo | Tope de 8 vCPU y 32 GiB por tarea; `/tmp` en memoria |
+| **B. Un job con varias tareas en paralelo** (`task_count` > 1, cada tarea toma una estrategia o un grupo de modelos por `CLOUD_RUN_TASK_INDEX`) + un paso final que elige y arma el reporte | Escala la parte de puntuar casi sin cambiar la infra | El FE se calcula una vez y se comparte por GCS; el ledger y la idea de "un paso que falla" se complican; el workflow tiene que encadenar FE → puntuar ×N → cerrar |
+| **C. Varios jobs** (uno por estrategia) orquestados por el workflow | Cada estrategia aislada, con recursos propios | Más Terraform y más cuentas; el mismo problema de estado compartido que B |
+| **D. VM de Compute Engine más grande** (por ejemplo 32–64 vCPU, 128+ GiB), prendida por el workflow o encendida durante la clase | Sin tope de 8 vCPU; disco real; se parece al "en una laptop" de la consigna | Arranque de 1–2 min si se prende por mes; si queda prendida, costo y riesgo de olvidarla; hay que operar la VM (imagen, startup script, apagado) |
+| **E. Cloud Batch también para producción** | Ya se usa en la fábrica, con la misma imagen | Aprovisiona en minutos (pesa contra los 15); spot no sirve para producción |
+
+3. **Criterio**: ¿cuánto entra en el presupuesto de T4 (por ejemplo, ≤ 12 min con margen hasta 15) con la estrategia más pesada que se quiera correr? Si la opción A entra con margen, se queda; la simplicidad pesa en la nota de industrialización y en el examen.
+4. **ADR nuevo** con la decisión, que modifica 0001 si cambia la infraestructura. Si se cambia algo, Terraform + `docs/OPERACION.md` + `docs/arquitectura.md` + T1.
+
+**Criterios de aceptación.**
+- Tabla de tiempos y memoria por paso, medida en la nube, en el ADR.
+- Decisión aprobada por el alumno.
+- Si hay cambio de infra: `make plan` revisado con el alumno; **no se aplica nada sin su OK explícito**.
+
+---
+
+## T4. Presupuesto de tiempo: 15 min por mes y docs de ejecución
+
+**Contexto.** La consigna da **15 min por mes**, desde que se copia el archivo hasta la salida y el reporte (`docs/catedra/consigna_pipeline_productivo.md`). La clase evalúa 3 meses (202007–09), o sea 45 min en total. El ADR 0005 había fijado 5 min por mes (15 para los tres), y eso quedó viejo: el alumno quiere usar la capacidad, apuntando a **≥ 10 min por mes**.
+
+### T4a. La decisión (se puede hacer ya)
+
+1. **ADR nuevo que reemplaza al 0005** (el 0005 pasa a `Reemplazado por NNNN`). Tiene que decir:
+   - Límite duro: 15 min por mes, contados desde la creación del objeto en el bucket de entrada (como hoy).
+   - Objetivo: ~10–12 min de trabajo útil por mes, con margen hasta 15 para la latencia de Eventarc, el cold start y la variabilidad.
+   - En qué se gasta el tiempo extra (Q1, Q5 decididas): primero la inferencia que haga falta; con lo que sobre, el reentreno de T5. Optuna nunca. Rellenar con esperas no cuenta.
+   - Timeout del job: hoy 1.800 s. Mantenerlo como red de seguridad o bajarlo; discutirlo en el ADR.
+2. **Código**: el umbral sale de configuración, no escrito a mano.
+   - `pipeline/reporte.py` (`LIMITE_SEGUNDOS = 300`, alerta `SUPERA 5 MIN`).
+   - Comentarios en `pipeline/produccion.py` (líneas ~234, 239) y `pipeline/estrategias/promedio_lgbm.py` (~33).
+   - `infra/terraform/main/job.tf` (comentario del timeout).
+   - Tests del reporte.
+   - Opcional: que el reporte muestre también el uso del presupuesto (por ejemplo, "11:20 de 15:00").
+
+### T4b. Docs de ejecución (después de T3)
+
+Actualizar todo lo que dice "5 min" o describe la operación:
+- `README.md` (líneas 5 y 47), `docs/arquitectura.md` (líneas 7 y 160) y `docs/OPERACION.md`: §3 (la línea "tardó más de 5 min") y §4 "La clase, paso a paso" con los tiempos reales medidos en T3.
+- HANDOFF §5 ya dice 15 min; revisar §7 y la §12.
+- En `OPERACION.md`, sumar un guion para la clase con los 3 meses: qué mirar mientras corre, qué hacer si un mes pasa de 12 min, y cuándo subir el siguiente (después del `ok` del anterior, porque hay chequeo de secuencia).
+
+**Criterios de aceptación.**
+- `grep -rn "5 min"` sobre código y docs propios (sin `docs/catedra/`) no devuelve restos del límite viejo.
+- El reporte marca los meses contra el límite nuevo, que se lee de configuración.
+- ADR aprobado por el alumno e índice de `docs/adr/README.md` actualizado.
+
+---
+
+## T5. Reentreno dentro de la ventana de 15 min
+
+**Objetivo.** Que cada mes, después de entregar, el pipeline use el tiempo que sobra para reentrenar con la receta fijada en 2019 y los meses que acaban de madurar. El modelo nuevo sirve para el mes **siguiente**.
+
+**Por qué tiene sentido (y cuándo no).** Reentrenar con los mismos datos de 2019, con semillas fijas y `deterministic=True`, rehace el mismo modelo: no aporta. El reentreno solo suma si entran datos nuevos: cuando llega el mes m, la clase de m−2 ya se conoce (`pipeline/madurar.py`, `comun/clase.py`). La receta no se toca con 2020; solo se le dan datos más frescos.
+
+### Diseño propuesto (a validar en un ADR)
+
+1. **La entrega primero.** Orden dentro del job: … → puntuar → elegir → `output/churn_<m>.csv` → madurar → reporte → **reentrenar** → cerrar. Si el reentreno falla o no termina, el mes igual queda `ok`: el reentreno es un paso aparte en el ledger, por ejemplo `reentreno: ok | sin_tiempo | fallido`.
+2. **Corte duro por presupuesto.** Antes de empezar, estimar si entra: rondas × segundos por ronda medidos en T3. Durante el entrenamiento, un callback de LightGBM corta si se llega al límite (por ejemplo, el minuto 13 desde la creación del objeto). Un modelo cortado **no se publica**: queda el anterior.
+3. **Receta fija desde configuración.** Hiperparámetros y rondas del trial 7 (o del reentreno de T2), una ventana de N meses maduros (N fijado con 2019), semillas desde la config, `deterministic=True` + `force_row_wise=True`. Sin Optuna. Probablemente 1 semilla, o menos rondas o meses: lo dice T3 (Pedro tardó ~10 min por semilla con 8 meses y 1.067 rondas).
+4. **Catálogo.** El modelo nuevo se publica como una versión nueva (por ejemplo `base_v2_reentreno@<m>`), con manifiesto, SHA-256, meses usados y `fe_version`. La estrategia que lo usa toma la última versión publicada **antes** del mes que puntúa.
+5. **Campeona.** El reentreno entra como estrategia de comparación en el reporte. Solo puede ser campeona si un backtest en 2019 lo justifica, decidido antes de la clase. Backtest: simular en 2019 el reentreno mes a mes (por ejemplo, entrenar hasta 201908 y predecir 201910, contra el modelo fijo) con el mismo código.
+6. **Permisos.** Hoy `sa-produccion` solo **lee** el bucket de modelos (ADR 0006, bucket protegido). Para publicar, o se le da escritura en un prefijo propio (`reentrenos/`) o el modelo vive en el bucket de datos. Esto va al ADR.
+
+**Criterios de aceptación.**
+- ADR nuevo (reentreno en producción + reescritura de la regla de meses de `CLAUDE.md`), aprobado por el alumno.
+- Backtest en 2019 con resultados en `resultados/` y la decisión de campeona anotada.
+- `make simular` 202001–06: cada mes entrega a tiempo; el reentreno de un mes es la estrategia del siguiente; el reporte muestra el estado del reentreno y su ganancia cuando madura la clase.
+- Un test que fuerza "sin tiempo" y verifica que el mes queda `ok` con el modelo anterior.
+- Huellas idénticas en dos corridas completas (el reentreno también es determinista).
+
+---
+
+## Pendientes sueltos (no son tareas grandes)
+
+- ADR 0017 (Eventarc sin dead-letter) sigue `Propuesto`: falta que el alumno lo apruebe o lo rechace.
+- Invitar a Pedro Bosch y Pedro Franz como `owner` del proyecto de GCP, desde la consola.
+- Corrida real 202001–06 en la nube (`make simular-nube`): conviene hacerla con el v1 **antes** de T2, para tener la línea de base de tiempos de Cloud Run.
+- Avisar al equipo del desvío D9 (sigue pendiente desde la variante 1).
