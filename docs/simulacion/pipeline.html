@@ -1,0 +1,1099 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulación del pipeline · EyFPipeline</title>
+<!--
+  Simulación animada de la arquitectura (TASKS T1). Un solo archivo, sin red: se abre con doble clic.
+
+  MANTENIMIENTO — esta simulación es parte de la documentación de la arquitectura:
+  - Si cambia la infraestructura (Terraform), los pasos del job (pipeline/produccion.py → PASOS)
+    o un ADR, se actualiza el bloque JSON "arquitectura" de abajo en el mismo commit.
+  - Si hay tiempos nuevos medidos (local o nube), se actualiza el bloque JSON "tiempos".
+  - tests/test_simulacion.py chequea que el JSON coincida con Terraform, con PASOS y con el
+    índice de ADR. Si falla, la simulación quedó vieja: se arregla el JSON, no el test.
+  - Nada de IDs de proyecto, cuentas de facturación ni nombres reales de buckets: <prefijo>.
+-->
+<script id="tiempos" type="application/json">
+{
+  "fuente": "work/local/datos/corridas/ — make simular 202001–06 con el baseline v1 en una MacBook M4; promedio de los 6 meses",
+  "medido_el": "2026-11-28",
+  "nota": "En Cloud Run todavía no se midió un mes real (T3). Las latencias de la nube y los pasos reclamar y cerrar son estimaciones.",
+  "limites_s": {"consigna": 900, "objetivo_vigente": 300, "timeout_job": 1800},
+  "limite_vigente_adr": "0005",
+  "latencias_estimadas_s": {"notificacion_pubsub": 2, "eventarc_workflow": 3, "arranque_job": 25},
+  "pasos_s": {
+    "reclamar": 0.2, "validar_entrada": 5.75, "reparar": 0.8, "agregar_historia": 1.2,
+    "reconstruir_clase": 0.54, "features": 2.85, "drift": 2.43, "puntuar": 146.94,
+    "elegir": 0.32, "madurar": 1.64, "reporte": 0.45, "cerrar": 0.3
+  },
+  "pasos_estimados": ["reclamar", "cerrar"]
+}
+</script>
+<script id="arquitectura" type="application/json">
+{
+  "adrs": {
+    "0000": {"archivo": "0000-registrar-decisiones.md", "titulo": "Registrar las decisiones de arquitectura como ADR", "estado": "Aceptado"},
+    "0001": {"archivo": "0001-produccion-serverless-gcs-pub-sub-eventarc.md", "titulo": "Producción serverless: GCS → Pub/Sub → Eventarc → Workflows → Cloud Run Job", "estado": "Aceptado"},
+    "0002": {"archivo": "0002-la-historia-en-parquet-particionado-por.md", "titulo": "La historia en Parquet particionado por mes, leído con DuckDB", "estado": "Aceptado"},
+    "0003": {"archivo": "0003-terraform-plano-un-solo-estado-backend.md", "titulo": "Terraform plano, un solo estado, backend en GCS", "estado": "Aceptado"},
+    "0004": {"archivo": "0004-cada-archivo-se-procesa-una-vez.md", "titulo": "Cada archivo se procesa una vez: un ledger en GCS con precondición", "estado": "Aceptado"},
+    "0005": {"archivo": "0005-tiempo-menos-de-5-min-por.md", "titulo": "Tiempo: menos de 5 min por mes; el job tiene un timeout de 30 min", "estado": "Aceptado"},
+    "0006": {"archivo": "0006-cuatro-buckets-separados-el-de-modelos.md", "titulo": "Cuatro buckets separados; el de modelos está protegido", "estado": "Aceptado"},
+    "0007": {"archivo": "0007-el-orquestador-del-mes-es-un.md", "titulo": "El orquestador del mes es un script de Python con pasos explícitos", "estado": "Aceptado"},
+    "0008": {"archivo": "0008-validacion-minima-un-paso-reparar-que.md", "titulo": "Validación mínima + un paso reparar que no falla", "estado": "Aceptado"},
+    "0009": {"archivo": "0009-produccion-usa-el-fe-del-equipo.md", "titulo": "Producción usa el FE del equipo tal cual", "estado": "Aceptado"},
+    "0010": {"archivo": "0010-estrategias-como-modulos-produccion-yaml-en.md", "titulo": "Estrategias como módulos, produccion.yaml en git y chequeo de manifiesto", "estado": "Aceptado"},
+    "0011": {"archivo": "0011-estrategias-del-esqueleto-el-lightgbm-baseline.md", "titulo": "Estrategias del esqueleto: el LightGBM baseline con 6 semillas y con 1", "estado": "Aceptado"},
+    "0012": {"archivo": "0012-la-fabrica-de-modelos-corre-en.md", "titulo": "La fábrica de modelos corre en Cloud Batch, en VM spot, con la misma imagen", "estado": "Aceptado"},
+    "0013": {"archivo": "0013-proyecto-gcp-personal-en-us-central1.md", "titulo": "Proyecto GCP personal en us-central1; los integrantes como owners", "estado": "Aceptado"},
+    "0014": {"archivo": "0014-el-reporte-es-un-html-estatico.md", "titulo": "El reporte es un HTML estático y CSV en un bucket privado", "estado": "Aceptado"},
+    "0015": {"archivo": "0015-la-imagen-se-construye-con-cloud.md", "titulo": "La imagen se construye con Cloud Build (linux/amd64)", "estado": "Aceptado"},
+    "0016": {"archivo": "0016-duckdb-lee-archivos-locales.md", "titulo": "DuckDB lee archivos locales: el job baja de GCS lo que necesita", "estado": "Aceptado"},
+    "0017": {"archivo": "0017-eventarc-sin-dead-letter.md", "titulo": "Eventarc maneja la suscripción: no hay tema dead-letter", "estado": "Propuesto"}
+  },
+  "zonas": [
+    {"id": "laptop", "titulo": "Laptop de un integrante", "x": 20, "y": 120, "w": 220, "h": 190, "estilo": "afuera"},
+    {"id": "gcp", "titulo": "Google Cloud · us-central1 · proyecto <proyecto>", "x": 255, "y": 15, "w": 1440, "h": 1035, "estilo": "nube"},
+    {"id": "produccion", "titulo": "Producción: un mes, ≤ 15 min", "x": 265, "y": 50, "w": 1420, "h": 650, "estilo": "sub"},
+    {"id": "fabrica", "titulo": "Fábrica y soporte: fuera de la ventana del mes", "x": 265, "y": 715, "w": 1420, "h": 325, "estilo": "sub"}
+  ],
+  "nodos": [
+    {"id": "laptop", "cat": "persona", "tipo": "Operador", "titulo": "Integrante", "sub": "make subir MES=…",
+     "x": 40, "y": 165, "w": 180, "h": 90,
+     "que": "Desde acá se sube el CSV del mes y se opera: `make subir MES=202007` copia el archivo a `gs://<prefijo>-entrada/input/202007.csv`. También `make estado-nube`, `make logs MES=…`, `make reprocesar-nube MES=…`, `make tablero-nube` y, para la fábrica, `make entrenar ETAPA=…`.",
+     "recurso": "— (no es un recurso de GCP)", "terraform": [], "archivos": ["nube.mk"], "adr": ["0001", "0013"],
+     "cuenta": "integrantes", "permisos": []},
+    {"id": "entrada", "cat": "almacen", "tipo": "Bucket", "titulo": "<prefijo>-entrada", "sub": "input/<yyyymm>.csv",
+     "x": 280, "y": 165, "w": 170, "h": 90, "nombre": "entrada",
+     "que": "Recibe `input/<yyyymm>.csv`. Su notificación es el disparador de todo el pipeline: subir el archivo alcanza. Acceso uniforme y sin acceso público.",
+     "recurso": "<prefijo>-entrada", "terraform": ["google_storage_bucket.b[\"entrada\"]"], "archivos": ["infra/terraform/main/buckets.tf"], "adr": ["0001", "0006"],
+     "permisos": [{"texto": "`sa-produccion`: `roles/storage.objectViewer` (solo lee el CSV)", "tf": "google_storage_bucket_iam_member.produccion_lee_entrada"}]},
+    {"id": "notificacion", "cat": "eventos", "tipo": "Notificación GCS", "titulo": "OBJECT_FINALIZE", "sub": "prefijo input/",
+     "x": 470, "y": 175, "w": 150, "h": 70,
+     "que": "Cada objeto nuevo bajo `input/` publica un mensaje (`JSON_API_V1`, con el nombre del objeto) en el tema `meses-nuevos`. Un archivo fuera de `input/` ni siquiera notifica.",
+     "recurso": "notificación del bucket <prefijo>-entrada", "terraform": ["google_storage_notification.input"], "archivos": ["infra/terraform/main/eventos.tf"], "adr": ["0001"],
+     "cuenta_texto": "agente de servicio de Cloud Storage (lo crea Google, no Terraform)",
+     "permisos": [{"texto": "`roles/pubsub.publisher` sobre `meses-nuevos`", "tf": "google_pubsub_topic_iam_member.gcs_publica"}]},
+    {"id": "pubsub", "cat": "eventos", "tipo": "Pub/Sub topic", "titulo": "meses-nuevos", "sub": "al menos una vez",
+     "x": 640, "y": 175, "w": 150, "h": 70, "nombre": "meses-nuevos",
+     "que": "La cola. Entrega cada mensaje al menos una vez: el mismo evento puede llegar dos veces, y por eso existe el ledger (ADR 0004). No hay tema dead-letter (ADR 0017, Propuesto).",
+     "recurso": "meses-nuevos", "terraform": ["google_pubsub_topic.meses_nuevos"], "archivos": ["infra/terraform/main/eventos.tf"], "adr": ["0001", "0004", "0017"], "permisos": []},
+    {"id": "eventarc", "cat": "eventos", "tipo": "Eventarc trigger", "titulo": "mes-nuevo", "sub": "messagePublished",
+     "x": 810, "y": 175, "w": 150, "h": 70, "nombre": "mes-nuevo",
+     "que": "Escucha `google.cloud.pubsub.topic.v1.messagePublished` en `meses-nuevos` y ejecuta el workflow `despachar-mes`. Crea y maneja su propia suscripción, con reintentos. La primera vez tarda ~2 min en quedar disponible.",
+     "recurso": "mes-nuevo", "terraform": ["google_eventarc_trigger.mes_nuevo"], "archivos": ["infra/terraform/main/eventos.tf"], "adr": ["0001", "0017"],
+     "cuenta": "sa_eventarc", "permisos": []},
+    {"id": "workflow", "cat": "computo", "tipo": "Workflow", "titulo": "despachar-mes", "sub": "filtra y lanza el job",
+     "x": 980, "y": 165, "w": 160, "h": 90, "nombre": "despachar-mes",
+     "que": "Decodifica el evento y filtra el nombre con `^input/[0-9]{6}\\.csv$`: si no cumple, loguea WARNING y termina. Si cumple, saca el mes y llama a `jobs.run` con `args = [pipeline.produccion, <mes>]`, y espera a que el job termine. Si el job falla, loguea ERROR y la ejecución queda fallida. Solo despacha: la garantía de «una sola vez» está en el job.",
+     "recurso": "despachar-mes", "terraform": ["google_workflows_workflow.despachar_mes"], "archivos": ["infra/terraform/main/workflow.tf", "infra/terraform/main/workflows/despachar_mes.yaml"], "adr": ["0001"],
+     "cuenta": "sa_workflow", "permisos": []},
+    {"id": "job", "cat": "computo", "tipo": "Cloud Run Job", "titulo": "produccion", "sub": "python -m pipeline.produccion <mes> · 8 vCPU · 32 GiB · timeout 1800 s",
+     "x": 1170, "y": 80, "w": 500, "h": 400, "nombre": "produccion",
+     "que": "Procesa el mes de punta a punta en 12 pasos cronometrados (ADR 0007). `task_count = 1`, 8 vCPU y 32 GiB (`job_cpu`, `job_memoria`), timeout de 1800 s como red de seguridad y `max_retries = 0`: un fallido no se reintenta solo. Usa la imagen `eyf:latest` de Artifact Registry. Las variables `EYF_ENTRADA`, `EYF_DATOS`, `EYF_MODELOS` y `EYF_SALIDAS` apuntan a los buckets. DuckDB y LightGBM trabajan sobre copias en `/tmp`, que en Cloud Run vive en memoria (ADR 0016).",
+     "recurso": "produccion", "terraform": ["google_cloud_run_v2_job.produccion"], "archivos": ["infra/terraform/main/job.tf", "infra/terraform/main/variables.tf", "pipeline/produccion.py"], "adr": ["0001", "0004", "0005", "0007", "0016"],
+     "cuenta": "sa_produccion", "permisos": []},
+    {"id": "datos", "cat": "almacen", "tipo": "Bucket", "titulo": "<prefijo>-datos", "sub": "la «base de datos»",
+     "x": 1170, "y": 570, "w": 160, "h": 100, "nombre": "datos",
+     "que": "La base de datos del pipeline: `historia/{crudo,reparado,clase}/foto_mes=…/` (Parquet por mes, leído con DuckDB), `historia/esquema.json`, `ledger/<mes>.json`, `reparaciones/`, `scores/foto_mes=…/estrategia=…/`, `metricas/{drift,maduras}` y `corridas/<mes>/<sello>.json`. 2019 entra una sola vez con `make sembrar-nube`.",
+     "recurso": "<prefijo>-datos", "terraform": ["google_storage_bucket.b[\"datos\"]"], "archivos": ["infra/terraform/main/buckets.tf"], "adr": ["0002", "0004", "0006", "0016"],
+     "permisos": [{"texto": "`sa-produccion`: `roles/storage.objectAdmin`", "tf": "google_storage_bucket_iam_member.produccion_rw"},
+                  {"texto": "`sa-fabrica`: `roles/storage.objectAdmin`", "tf": "google_storage_bucket_iam_member.fabrica_datos"}]},
+    {"id": "modelos", "cat": "almacen", "tipo": "Bucket", "titulo": "<prefijo>-modelos", "sub": "catálogo · versionado",
+     "x": 1340, "y": 570, "w": 160, "h": 100, "nombre": "modelos",
+     "que": "El catálogo: `catalogo/<id>/<version>/manifest.json` + archivos. Versionado y con `prevent_destroy`: `make destruir` no lo borra. Al cargar un modelo, producción verifica sha256, `fe_version` y que los meses de ajuste sean de 2019 (`comun/catalogo.py`).",
+     "recurso": "<prefijo>-modelos", "terraform": ["google_storage_bucket.modelos"], "archivos": ["infra/terraform/main/buckets.tf", "comun/catalogo.py"], "adr": ["0006", "0010"],
+     "permisos": [{"texto": "`sa-produccion`: `roles/storage.objectViewer` (solo lee: producción no puede pisar modelos)", "tf": "google_storage_bucket_iam_member.produccion_lee_modelos"},
+                  {"texto": "`sa-fabrica`: `roles/storage.objectAdmin` (publica versiones)", "tf": "google_storage_bucket_iam_member.fabrica_modelos"}]},
+    {"id": "salidas", "cat": "almacen", "tipo": "Bucket", "titulo": "<prefijo>-salidas", "sub": "output/ · reporte/",
+     "x": 1510, "y": 570, "w": 160, "h": 100, "nombre": "salidas",
+     "que": "Lo que se entrega y lo que se mira: `output/churn_<m>.csv` (`numero_de_cliente, probabilidad, enviar, estrategia, ranking`) y `reporte/index.html` + CSV. `make tablero-nube` lo baja y lo abre.",
+     "recurso": "<prefijo>-salidas", "terraform": ["google_storage_bucket.b[\"salidas\"]"], "archivos": ["infra/terraform/main/buckets.tf"], "adr": ["0006", "0014"],
+     "permisos": [{"texto": "`sa-produccion`: `roles/storage.objectAdmin`", "tf": "google_storage_bucket_iam_member.produccion_rw"}]},
+    {"id": "build", "cat": "fabrica", "tipo": "Cloud Build", "titulo": "make imagen", "sub": "cloudbuild.yaml · amd64",
+     "x": 300, "y": 760, "w": 170, "h": 80,
+     "que": "`make imagen-build` corre `gcloud builds submit` con `cloudbuild.yaml`: construye la imagen linux/amd64 y la publica en Artifact Registry. `make imagen` además actualiza el job, porque Cloud Run fija la imagen al desplegar.",
+     "recurso": "build de cloudbuild.yaml (no es un recurso de Terraform)", "terraform": [], "archivos": ["cloudbuild.yaml", "nube.mk", "infra/terraform/main/iam.tf"], "adr": ["0015"],
+     "cuenta": "sa_build", "permisos": []},
+    {"id": "ar", "cat": "fabrica", "tipo": "Artifact Registry", "titulo": "pipeline", "sub": "imagen eyf:latest",
+     "x": 550, "y": 760, "w": 170, "h": 80, "nombre": "pipeline",
+     "que": "Repositorio DOCKER con una sola imagen, `us-central1-docker.pkg.dev/<proyecto>/pipeline/eyf:latest`, para producción y para la fábrica: lo que se entrena es lo que corre.",
+     "recurso": "pipeline", "terraform": ["google_artifact_registry_repository.pipeline"], "archivos": ["infra/terraform/main/job.tf"], "adr": ["0012", "0015"],
+     "permisos": [{"texto": "`sa-build`: `roles/artifactregistry.writer` en el repo", "tf": "google_artifact_registry_repository_iam_member.build_escribe_imagen"},
+                  {"texto": "`sa-fabrica`: `roles/artifactregistry.reader` en el proyecto", "tf": "google_project_iam_member.fabrica"}]},
+    {"id": "batch", "cat": "fabrica", "tipo": "Cloud Batch · spot", "titulo": "fábrica", "sub": "make entrenar ETAPA=…",
+     "x": 800, "y": 760, "w": 190, "h": 80,
+     "que": "`make entrenar ETAPA=<etapa> [MAQUINA=e2-standard-8]` corre `python -m fabrica <etapa>` en una VM spot con la misma imagen. Reintenta hasta 3 veces si la VM spot se interrumpe (exit 50001); `maxRunDuration` de 24 h. Publica versiones nuevas en el catálogo.",
+     "recurso": "job entrenar-<fecha> (lo crea make entrenar, no Terraform)", "terraform": [], "archivos": ["infra/batch/entrenar.json.tpl", "nube.mk", "fabrica/"], "adr": ["0012"],
+     "cuenta": "sa_fabrica", "permisos": []},
+    {"id": "tfstate", "cat": "seguridad", "tipo": "Bucket (bootstrap)", "titulo": "<prefijo>-tfstate", "sub": "estado de Terraform",
+     "x": 300, "y": 900, "w": 170, "h": 80,
+     "que": "Guarda el estado de Terraform de `infra/terraform/main`. Se crea una vez con el bootstrap (estado local), que también habilita las APIs. Versionado y con `prevent_destroy`.",
+     "recurso": "<prefijo>-tfstate", "terraform": ["google_storage_bucket.tfstate", "google_project_service.apis"], "archivos": ["infra/terraform/bootstrap/main.tf"], "adr": ["0003"], "permisos": []},
+    {"id": "presupuesto", "cat": "costo", "tipo": "Billing budget", "titulo": "eyf-pipeline", "sub": "50 · 90 · 100 % de US$ 300",
+     "x": 550, "y": 900, "w": 170, "h": 80, "nombre": "eyf-pipeline",
+     "que": "Alerta de presupuesto al 50, 90 y 100 % de `presupuesto_usd` (300 por defecto, la prueba gratuita). Solo avisa: no corta nada.",
+     "recurso": "eyf-pipeline", "terraform": ["google_billing_budget.pipeline"], "archivos": ["infra/terraform/main/presupuesto.tf"], "adr": ["0013"], "permisos": []},
+    {"id": "sa_produccion", "cat": "seguridad", "tipo": "Service account", "titulo": "sa-produccion",
+     "x": 1060, "y": 790, "w": 190, "h": 56, "nombre": "sa-produccion",
+     "que": "La identidad del job de producción. Escribe donde produce cosas (datos y salidas) y solo lee la entrada y los modelos.",
+     "recurso": "sa-produccion", "terraform": ["google_service_account.produccion"], "archivos": ["infra/terraform/main/iam.tf"], "adr": ["0013"],
+     "permisos": [{"texto": "`roles/storage.objectAdmin` en `<prefijo>-datos` y `<prefijo>-salidas`", "tf": "google_storage_bucket_iam_member.produccion_rw"},
+                  {"texto": "`roles/storage.objectViewer` en `<prefijo>-entrada`", "tf": "google_storage_bucket_iam_member.produccion_lee_entrada"},
+                  {"texto": "`roles/storage.objectViewer` en `<prefijo>-modelos`", "tf": "google_storage_bucket_iam_member.produccion_lee_modelos"},
+                  {"texto": "`roles/logging.logWriter` en el proyecto", "tf": "google_project_iam_member.produccion_logs"}]},
+    {"id": "sa_workflow", "cat": "seguridad", "tipo": "Service account", "titulo": "sa-workflow",
+     "x": 1265, "y": 790, "w": 190, "h": 56, "nombre": "sa-workflow",
+     "que": "La identidad del workflow `despachar-mes`: puede lanzar el job (con override de args) y, como el job corre como `sa-produccion`, necesita poder «actuar como» ella.",
+     "recurso": "sa-workflow", "terraform": ["google_service_account.workflow"], "archivos": ["infra/terraform/main/iam.tf"], "adr": ["0013"],
+     "permisos": [{"texto": "`roles/run.developer` y `roles/logging.logWriter` en el proyecto", "tf": "google_project_iam_member.workflow"},
+                  {"texto": "`roles/iam.serviceAccountUser` sobre `sa-produccion`", "tf": "google_service_account_iam_member.workflow_actua_como_produccion"}]},
+    {"id": "sa_eventarc", "cat": "seguridad", "tipo": "Service account", "titulo": "sa-eventarc",
+     "x": 1470, "y": 790, "w": 190, "h": 56, "nombre": "sa-eventarc",
+     "que": "La identidad del trigger `mes-nuevo`: recibe eventos e invoca el workflow.",
+     "recurso": "sa-eventarc", "terraform": ["google_service_account.eventarc"], "archivos": ["infra/terraform/main/iam.tf"], "adr": ["0013"],
+     "permisos": [{"texto": "`roles/workflows.invoker` y `roles/eventarc.eventReceiver` en el proyecto", "tf": "google_project_iam_member.eventarc"}]},
+    {"id": "sa_fabrica", "cat": "seguridad", "tipo": "Service account", "titulo": "sa-fabrica",
+     "x": 1060, "y": 870, "w": 190, "h": 56, "nombre": "sa-fabrica",
+     "que": "La identidad de la fábrica en Cloud Batch: lee y escribe datos y modelos. No toca entrada ni salidas.",
+     "recurso": "sa-fabrica", "terraform": ["google_service_account.fabrica"], "archivos": ["infra/terraform/main/iam.tf"], "adr": ["0012", "0013"],
+     "permisos": [{"texto": "`roles/storage.objectAdmin` en `<prefijo>-datos`", "tf": "google_storage_bucket_iam_member.fabrica_datos"},
+                  {"texto": "`roles/storage.objectAdmin` en `<prefijo>-modelos`", "tf": "google_storage_bucket_iam_member.fabrica_modelos"},
+                  {"texto": "`roles/batch.agentReporter`, `roles/logging.logWriter` y `roles/artifactregistry.reader` en el proyecto", "tf": "google_project_iam_member.fabrica"}]},
+    {"id": "sa_build", "cat": "seguridad", "tipo": "Service account", "titulo": "sa-build",
+     "x": 1265, "y": 870, "w": 190, "h": 56, "nombre": "sa-build",
+     "que": "Cuenta propia de Cloud Build: la de Compute por defecto nace sin permisos en proyectos nuevos. Lee el código subido, escribe la imagen y loguea.",
+     "recurso": "sa-build", "terraform": ["google_service_account.build"], "archivos": ["infra/terraform/main/iam.tf"], "adr": ["0015"],
+     "permisos": [{"texto": "`roles/storage.objectViewer` en `<proyecto>_cloudbuild` (el bucket lo crea gcloud)", "tf": "google_storage_bucket_iam_member.build_lee_fuente"},
+                  {"texto": "`roles/artifactregistry.writer` en el repo `pipeline`", "tf": "google_artifact_registry_repository_iam_member.build_escribe_imagen"},
+                  {"texto": "`roles/logging.logWriter` en el proyecto", "tf": "google_project_iam_member.build_logs"}]},
+    {"id": "integrantes", "cat": "seguridad", "tipo": "Usuarios", "titulo": "integrantes (owner)",
+     "x": 1470, "y": 870, "w": 190, "h": 56,
+     "que": "Los tres integrantes operan todo con `roles/owner`. Los tutores no tienen acceso (ADR 0013).",
+     "recurso": "variable integrantes (terraform.tfvars, fuera de git)", "terraform": [], "archivos": ["infra/terraform/main/iam.tf"], "adr": ["0013"],
+     "permisos": [{"texto": "`roles/owner` en el proyecto", "tf": "google_project_iam_member.integrantes"}]}
+  ],
+  "aristas": [
+    {"id": "e_subir", "de": "laptop", "a": "entrada", "d": "M220,210 L280,210", "estilo": "flujo"},
+    {"id": "e_notif", "de": "entrada", "a": "notificacion", "d": "M450,210 L470,210", "estilo": "flujo"},
+    {"id": "e_pub", "de": "notificacion", "a": "pubsub", "d": "M620,210 L640,210", "estilo": "flujo"},
+    {"id": "e_ea", "de": "pubsub", "a": "eventarc", "d": "M790,210 L810,210", "estilo": "flujo"},
+    {"id": "e_wf", "de": "eventarc", "a": "workflow", "d": "M960,210 L980,210", "estilo": "flujo"},
+    {"id": "e_run", "de": "workflow", "a": "job", "d": "M1140,210 L1170,210", "estilo": "flujo", "etiqueta": {"texto": "jobs.run(mes)", "x": 1155, "y": 196}},
+    {"id": "e_entrada_job", "de": "entrada", "a": "job", "d": "M365,255 C 420,480 900,520 1170,440", "estilo": "datos", "etiqueta": {"texto": "baja input/<m>.csv", "x": 760, "y": 488}},
+    {"id": "e_job_datos", "de": "job", "a": "datos", "d": "M1250,480 L1250,570", "estilo": "datos", "doble": true},
+    {"id": "e_modelos_job", "de": "modelos", "a": "job", "d": "M1420,570 L1420,480", "estilo": "datos", "etiqueta": {"texto": "solo lectura", "x": 1428, "y": 530}},
+    {"id": "e_job_salidas", "de": "job", "a": "salidas", "d": "M1590,480 L1590,570", "estilo": "datos"},
+    {"id": "e_build_ar", "de": "build", "a": "ar", "d": "M470,800 L550,800", "estilo": "imagen"},
+    {"id": "e_ar_batch", "de": "ar", "a": "batch", "d": "M720,800 L800,800", "estilo": "imagen"},
+    {"id": "e_ar_job", "de": "ar", "a": "job", "d": "M680,760 C 760,640 1020,600 1170,470", "estilo": "imagen", "etiqueta": {"texto": "misma imagen", "x": 900, "y": 612}},
+    {"id": "e_batch_datos", "de": "batch", "a": "datos", "d": "M990,785 C 1080,760 1170,730 1215,670", "estilo": "datos", "doble": true},
+    {"id": "e_batch_modelos", "de": "batch", "a": "modelos", "d": "M990,815 C 1150,780 1390,770 1405,670", "estilo": "datos", "etiqueta": {"texto": "publica versión", "x": 1300, "y": 745}},
+    {"id": "e_entrenar", "de": "laptop", "a": "batch", "d": "M110,255 C 110,700 640,690 860,760", "estilo": "operacion", "etiqueta": {"texto": "make entrenar", "x": 300, "y": 640}},
+    {"id": "e_reproc", "de": "laptop", "a": "job", "d": "M130,165 C 160,30 1200,25 1300,80", "estilo": "operacion", "oculta": true, "etiqueta": {"texto": "make reprocesar-nube → gcloud run jobs execute", "x": 700, "y": 52}}
+  ],
+  "pasos": [
+    {"id": "reclamar", "funcion": "ledger.reclamar", "archivo": "pipeline/ledger.py",
+     "que": "Crea `ledger/<m>.json` en estado `en_curso` con una escritura atómica (en GCS, `ifGenerationMatch=0`). Si ya existía, el job termina sin hacer nada: el mes se procesa una sola vez aunque el evento llegue dos veces. En el código no es parte de `PASOS`: lo hace `procesar_mes` antes del bucle, y no se cronometra.",
+     "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "ledger/<m>.json"}], "adr": ["0004"]},
+    {"id": "validar_entrada", "funcion": "_validar_entrada", "archivo": "pipeline/validar.py",
+     "que": "Baja el CSV y chequea solo lo mínimo: la clave del cliente, que el mes coincida con el nombre del archivo, que siga al último mes `ok` y que no traiga clase.",
+     "toca": [{"nodo": "entrada", "modo": "lee", "ruta": "input/<m>.csv"}, {"nodo": "datos", "modo": "lee", "ruta": "ledger/"}], "adr": ["0008"]},
+    {"id": "reparar", "funcion": "_reparar", "archivo": "pipeline/reparar.py",
+     "que": "Detecta columnas faltantes, en cero, en nulo, con tipos raros o de más; las lleva a nulo y lo anota. Nunca falla.",
+     "toca": [{"nodo": "datos", "modo": "lee", "ruta": "historia/esquema.json + mes anterior"}, {"nodo": "datos", "modo": "escribe", "ruta": "reparaciones/<m>.json"}], "adr": ["0008"]},
+    {"id": "agregar_historia", "funcion": "_agregar_historia", "archivo": "pipeline/produccion.py",
+     "que": "Guarda el mes tal como llegó (`historia/crudo`, para auditar) y la versión reparada (`historia/reparado`, la que lee el FE).",
+     "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "historia/{crudo,reparado}/foto_mes=<m>/"}], "adr": ["0002"]},
+    {"id": "reconstruir_clase", "funcion": "_reconstruir_clase", "archivo": "comun/clase.py",
+     "que": "Con el mes nuevo se conoce BAJA_1 de m−1 y la clase completa de m−2. Escribe `historia/clase` de m−2, m−1 y m.",
+     "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "historia/clase/foto_mes=…/"}], "adr": ["0002"]},
+    {"id": "features", "funcion": "_features", "archivo": "comun/features.py",
+     "que": "Baja m−2, m−1 y m y calcula el FE del equipo con DuckDB: el mismo código que usa la fábrica para entrenar.",
+     "toca": [{"nodo": "datos", "modo": "lee", "ruta": "historia/reparado/ (m−2, m−1, m)"}], "adr": ["0009", "0016"]},
+    {"id": "drift", "funcion": "_drift", "archivo": "pipeline/drift.py",
+     "que": "PSI de cada variable contra 201912 (el último mes sembrado) y contra el mes anterior.",
+     "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "metricas/drift/foto_mes=<m>/"}], "adr": []},
+    {"id": "puntuar", "funcion": "_puntuar", "archivo": "pipeline/estrategias/",
+     "que": "Cada estrategia de `produccion.yaml` puntúa a todos los clientes. Cada modelo se baja una vez y se verifica su manifiesto (sha256, `fe_version`, meses de ajuste). Hoy es casi todo el tiempo del mes.",
+     "toca": [{"nodo": "modelos", "modo": "lee", "ruta": "catalogo/<id>/<version>/"}, {"nodo": "datos", "modo": "escribe", "ruta": "scores/foto_mes=<m>/estrategia=…/"}], "adr": ["0010", "0011"]},
+    {"id": "elegir", "funcion": "_elegir", "archivo": "pipeline/produccion.py",
+     "que": "La campeona de `produccion.yaml` define `probabilidad`, `enviar` y `ranking` en la salida del mes.",
+     "toca": [{"nodo": "salidas", "modo": "escribe", "ruta": "output/churn_<m>.csv"}], "adr": ["0010"]},
+    {"id": "madurar", "funcion": "_madurar", "archivo": "pipeline/madurar.py",
+     "que": "Ganancia real, AUC y curva de los meses cuya clase ya se completó (dos meses de atraso).",
+     "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "metricas/maduras.parquet"}], "adr": []},
+    {"id": "reporte", "funcion": "_reporte", "archivo": "pipeline/reporte.py",
+     "que": "Regenera desde cero el HTML y los CSV del reporte, con todos los meses.",
+     "toca": [{"nodo": "salidas", "modo": "escribe", "ruta": "reporte/index.html + *.csv"}], "adr": ["0014"]},
+    {"id": "cerrar", "funcion": "ledger.marcar(…, \"ok\")", "archivo": "pipeline/ledger.py",
+     "que": "Marca el ledger `ok` con los tiempos y guarda la corrida en `corridas/`. Como `reclamar`, lo hace `procesar_mes` fuera de `PASOS`.",
+     "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "ledger/<m>.json + corridas/<m>/"}], "adr": ["0004", "0005"]}
+  ]
+}
+</script>
+<style>
+:root {
+  --fondo: #f6f6f3; --panel: #ffffff; --texto: #1d1d1f; --suave: #66666d; --borde: #dcdce0;
+  --linea: #9b9ba3; --acento: #2b63d9; --ok: #1d8a4c; --mal: #cf3f3f; --gris: #8b8b90; --zona: #ffffff;
+  --persona-bg: #eef0f3; --persona-fg: #48505e;
+  --almacen-bg: #fff3dc; --almacen-fg: #a45f00;
+  --eventos-bg: #f1ebff; --eventos-fg: #6440bd;
+  --computo-bg: #e6efff; --computo-fg: #2155c0;
+  --fabrica-bg: #e1f5ef; --fabrica-fg: #0d755f;
+  --seguridad-bg: #f0f0f2; --seguridad-fg: #55555c;
+  --costo-bg: #ffecef; --costo-fg: #ad2e55;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-tema="claro"]) {
+    --fondo: #121214; --panel: #1b1b1e; --texto: #ececf0; --suave: #a2a2aa; --borde: #303036;
+    --linea: #6d6d76; --acento: #74a3ff; --ok: #4cc583; --mal: #ff7a7a; --gris: #8e8e96; --zona: #18181b;
+    --persona-bg: #22252b; --persona-fg: #aab3c4; --almacen-bg: #2e2410; --almacen-fg: #f2b55c;
+    --eventos-bg: #251d3a; --eventos-fg: #b9a0ff; --computo-bg: #15233e; --computo-fg: #7eaaff;
+    --fabrica-bg: #0f2a24; --fabrica-fg: #52d2b1; --seguridad-bg: #232327; --seguridad-fg: #b6b6be;
+    --costo-bg: #33161f; --costo-fg: #ff92ae; color-scheme: dark;
+  }
+}
+:root[data-tema="oscuro"] {
+  --fondo: #121214; --panel: #1b1b1e; --texto: #ececf0; --suave: #a2a2aa; --borde: #303036;
+  --linea: #6d6d76; --acento: #74a3ff; --ok: #4cc583; --mal: #ff7a7a; --gris: #8e8e96; --zona: #18181b;
+  --persona-bg: #22252b; --persona-fg: #aab3c4; --almacen-bg: #2e2410; --almacen-fg: #f2b55c;
+  --eventos-bg: #251d3a; --eventos-fg: #b9a0ff; --computo-bg: #15233e; --computo-fg: #7eaaff;
+  --fabrica-bg: #0f2a24; --fabrica-fg: #52d2b1; --seguridad-bg: #232327; --seguridad-fg: #b6b6be;
+  --costo-bg: #33161f; --costo-fg: #ff92ae; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--texto); background: var(--fondo);
+  display: grid; grid-template-columns: minmax(0, 1fr) 380px; grid-template-rows: auto minmax(0, 1fr) 250px;
+  grid-template-areas: "barra barra" "lienzo panel" "abajo panel";
+}
+code { font-family: var(--mono); font-size: 0.92em; background: color-mix(in srgb, var(--borde) 45%, transparent); padding: 0 4px; border-radius: 4px; overflow-wrap: anywhere; }
+button, select { font: inherit; color: var(--texto); background: var(--panel); border: 1px solid var(--borde); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+button:hover, select:hover { border-color: var(--acento); }
+button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+button:disabled { opacity: .45; cursor: default; }
+header.barra { grid-area: barra; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--borde); background: var(--panel); }
+header h1 { font-size: 15px; margin: 0; font-weight: 650; }
+header h1 small { font-weight: 400; color: var(--suave); }
+.grupo { display: flex; gap: 6px; align-items: center; }
+.grupo label { color: var(--suave); font-size: 13px; }
+.reloj { margin-left: auto; display: flex; gap: 10px; align-items: center; font-variant-numeric: tabular-nums; }
+.reloj b { font-size: 18px; font-family: var(--mono); }
+.presu { position: relative; width: 180px; height: 10px; border-radius: 5px; background: color-mix(in srgb, var(--borde) 70%, transparent); overflow: visible; }
+.presu .lleno { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 5px; background: var(--acento); }
+.presu .marca { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--mal); }
+.presu .marca span { position: absolute; top: 14px; left: -12px; font-size: 10px; color: var(--suave); white-space: nowrap; }
+#lienzo-wrap { grid-area: lienzo; position: relative; overflow: hidden; }
+#lienzo { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+#lienzo.arrastrando { cursor: grabbing; }
+.zoom { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
+.zoom button { width: 36px; padding: 5px 0; }
+.leyenda { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; }
+.leyenda i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; border: 1.5px solid; }
+aside { grid-area: panel; border-left: 1px solid var(--borde); background: var(--panel); overflow: auto; display: flex; flex-direction: column; }
+.tabs { display: flex; border-bottom: 1px solid var(--borde); position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.tabs button { flex: 1; border: 0; border-radius: 0; padding: 10px; border-bottom: 2px solid transparent; background: transparent; }
+.tabs button[aria-selected="true"] { border-bottom-color: var(--acento); font-weight: 600; }
+.contenido { padding: 14px 16px 24px; }
+.contenido h2 { font-size: 16px; margin: 0 0 4px; }
+.contenido h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--suave); margin: 18px 0 6px; }
+.contenido p { margin: 6px 0; }
+.contenido ul { margin: 6px 0; padding-left: 18px; }
+.contenido li { margin: 3px 0; }
+.etq-cat { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 10px; border: 1px solid; margin-bottom: 6px; }
+table.t { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+table.t th, table.t td { border-bottom: 1px solid var(--borde); padding: 4px 6px; text-align: left; }
+table.t th { color: var(--suave); font-weight: 500; }
+.chip { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 9px; font-weight: 600; }
+.chip.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.chip.fallido { background: color-mix(in srgb, var(--mal) 18%, transparent); color: var(--mal); }
+.chip.en_curso { background: color-mix(in srgb, var(--acento) 18%, transparent); color: var(--acento); }
+.chip.libre { background: color-mix(in srgb, var(--gris) 18%, transparent); color: var(--gris); }
+.adr a { color: var(--acento); }
+.vacio { color: var(--suave); font-style: italic; }
+#abajo { grid-area: abajo; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); border-top: 1px solid var(--borde); background: var(--panel); min-height: 0; }
+#gantt { padding: 8px 14px; overflow: auto; border-right: 1px solid var(--borde); }
+#gantt .titulo, #log .titulo { font-size: 12px; color: var(--suave); margin-bottom: 4px; display: flex; justify-content: space-between; gap: 8px; }
+.fila { display: grid; grid-template-columns: 210px minmax(0, 1fr) 62px; gap: 8px; align-items: center; font-size: 12px; height: 13px; margin: 1px 0; }
+.fila .nombre { font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--suave); }
+.fila .pista { position: relative; height: 9px; background: color-mix(in srgb, var(--borde) 45%, transparent); border-radius: 3px; }
+.fila .barra { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 3px; background: color-mix(in srgb, var(--linea) 70%, transparent); }
+.fila.est .barra { background: repeating-linear-gradient(45deg, var(--linea) 0 3px, transparent 3px 6px); }
+.fila .seg { text-align: right; font-variant-numeric: tabular-nums; color: var(--suave); }
+.fila.activa .nombre, .fila.activa .seg { color: var(--acento); font-weight: 600; }
+.fila.activa .barra { background: var(--acento); }
+.fila.hecha .barra { background: var(--ok); }
+.fila.falla .barra { background: var(--mal); }
+.fila.falla .nombre { color: var(--mal); }
+#log { padding: 8px 12px; overflow: auto; font-family: var(--mono); font-size: 11.5px; }
+#log .titulo { font-family: system-ui, sans-serif; }
+.l { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px 0; }
+.l .t { color: var(--suave); }
+.l .f { display: inline-block; min-width: 72px; color: var(--suave); }
+.l.WARNING { color: #b07a00; }
+.l.ERROR { color: var(--mal); }
+.l.nota { color: var(--suave); font-style: italic; font-family: system-ui, sans-serif; }
+/* SVG */
+.zona { fill: var(--zona); stroke: var(--borde); stroke-width: 1.5; }
+.zona-nube { fill: color-mix(in srgb, var(--computo-bg) 30%, var(--fondo)); }
+.zona-sub { fill: var(--zona); stroke-dasharray: 6 5; }
+.zona-afuera { fill: var(--zona); }
+.zona-titulo { font-size: 13px; fill: var(--suave); font-weight: 600; }
+.arista .linea { fill: none; stroke: var(--linea); stroke-width: 2; }
+.arista-datos .linea { stroke-dasharray: 2 0; stroke-width: 1.6; }
+.arista-imagen .linea { stroke-dasharray: 6 5; }
+.arista-operacion .linea { stroke-dasharray: 3 5; stroke-width: 1.4; }
+.arista.oculta { opacity: 0; transition: opacity .4s; }
+.arista.activa .linea { stroke: var(--acento); stroke-width: 3; }
+.arista-etiqueta { font-size: 11px; fill: var(--suave); text-anchor: middle; paint-order: stroke; stroke: var(--fondo); stroke-width: 4px; stroke-linejoin: round; }
+.flecha { fill: var(--linea); }
+.nodo { cursor: pointer; }
+.nodo .caja { stroke-width: 1.6; transition: stroke-width .2s; }
+.nodo text { text-anchor: middle; pointer-events: none; }
+.nodo .izq { text-anchor: start; }
+.n-tipo { font-size: 10px; letter-spacing: .06em; font-weight: 600; }
+.n-titulo { font-size: 14px; font-weight: 650; fill: var(--texto); }
+.n-titulo.grande { font-size: 22px; }
+.n-sub { font-size: 11px; font-family: var(--mono); fill: var(--suave); }
+.nodo:hover .caja { stroke-width: 2.6; }
+.nodo.seleccionado .caja { stroke-width: 3.2; }
+.nodo.tocado .caja { stroke: var(--acento); stroke-width: 3.2; }
+.nodo[data-estado="ignorado"] .caja { stroke: var(--gris); stroke-dasharray: 5 4; stroke-width: 2.6; }
+.nodo[data-estado="fallido"] .caja { stroke: var(--mal); stroke-width: 3.2; }
+.nodo[data-estado="ok"] .caja { stroke: var(--ok); stroke-width: 3; }
+.nodo[data-estado="corriendo"] .caja { stroke: var(--acento); stroke-width: 3; }
+.cat-persona .caja { fill: var(--persona-bg); stroke: var(--persona-fg); } .cat-persona .n-tipo { fill: var(--persona-fg); }
+.cat-almacen .caja { fill: var(--almacen-bg); stroke: var(--almacen-fg); } .cat-almacen .n-tipo { fill: var(--almacen-fg); }
+.cat-eventos .caja { fill: var(--eventos-bg); stroke: var(--eventos-fg); } .cat-eventos .n-tipo { fill: var(--eventos-fg); }
+.cat-computo .caja { fill: var(--computo-bg); stroke: var(--computo-fg); } .cat-computo .n-tipo { fill: var(--computo-fg); }
+.cat-fabrica .caja { fill: var(--fabrica-bg); stroke: var(--fabrica-fg); } .cat-fabrica .n-tipo { fill: var(--fabrica-fg); }
+.cat-seguridad .caja { fill: var(--seguridad-bg); stroke: var(--seguridad-fg); } .cat-seguridad .n-tipo { fill: var(--seguridad-fg); }
+.cat-costo .caja { fill: var(--costo-bg); stroke: var(--costo-fg); } .cat-costo .n-tipo { fill: var(--costo-fg); }
+.job > .caja { fill: color-mix(in srgb, var(--computo-bg) 70%, var(--zona)); }
+.resumen-num { font-size: 40px; font-weight: 700; fill: var(--computo-fg); }
+.resumen-txt { font-size: 15px; fill: var(--texto); font-weight: 600; }
+.pista-job { fill: color-mix(in srgb, var(--borde) 60%, transparent); }
+.lleno-job { fill: var(--acento); }
+.paso { cursor: pointer; }
+.paso .caja-paso { fill: var(--panel); stroke: var(--borde); stroke-width: 1.4; }
+.paso text { text-anchor: start; pointer-events: none; }
+.p-nombre { font-size: 12px; font-weight: 600; fill: var(--texto); }
+.p-seg { font-size: 11px; font-family: var(--mono); fill: var(--suave); }
+.paso.activo .caja-paso { stroke: var(--acento); stroke-width: 3; fill: color-mix(in srgb, var(--acento) 12%, var(--panel)); }
+.paso.hecho .caja-paso { stroke: var(--ok); stroke-width: 2; }
+.paso.falla .caja-paso { stroke: var(--mal); stroke-width: 3; fill: color-mix(in srgb, var(--mal) 12%, var(--panel)); }
+.paso.salteado .caja-paso { stroke-dasharray: 4 4; opacity: .6; }
+.paso.seleccionado .caja-paso { stroke-width: 3; }
+.token circle { fill: var(--acento); stroke: var(--panel); stroke-width: 3; }
+.token.gris circle { fill: var(--gris); }
+.token.rojo circle { fill: var(--mal); }
+.token.verde circle { fill: var(--ok); }
+.token text { font-size: 12px; font-weight: 700; fill: var(--texto); paint-order: stroke; stroke: var(--fondo); stroke-width: 4px; font-family: var(--mono); }
+.pulso { fill: var(--acento); stroke: var(--panel); stroke-width: 1.5; }
+.pulso.lee { fill: var(--almacen-fg); }
+@media (max-width: 900px) {
+  body { grid-template-columns: 1fr; grid-template-rows: auto 60vh auto auto; grid-template-areas: "barra" "lienzo" "abajo" "panel"; }
+  aside { border-left: 0; border-top: 1px solid var(--borde); }
+  #abajo { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) { .arista.oculta { transition: none; } }
+</style>
+</head>
+<body>
+<header class="barra">
+  <h1>Simulación del pipeline <small>· maqueta, sin conexión</small></h1>
+  <div class="grupo">
+    <label for="escenario">Escenario</label>
+    <select id="escenario"></select>
+  </div>
+  <div class="grupo">
+    <button id="b-play" title="Reproducir o pausar (barra espaciadora)">▶ Play</button>
+    <button id="b-paso" title="Un paso (→)">Paso ⏭</button>
+    <button id="b-reset" title="Volver al principio (R)">↺</button>
+  </div>
+  <div class="grupo">
+    <label for="vel">Velocidad</label>
+    <select id="vel"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  </div>
+  <div class="grupo">
+    <label><input type="checkbox" id="seguir" checked> seguir al mes</label>
+  </div>
+  <div class="grupo">
+    <button id="b-tema" title="Tema claro / oscuro / del sistema">◐ sistema</button>
+  </div>
+  <div class="reloj" title="Desde la creación del objeto en el bucket de entrada">
+    <span class="grupo"><label>Reloj del mes</label><b id="reloj">0:00</b></span>
+    <div class="presu" aria-hidden="true"><div class="lleno" id="presu-lleno"></div></div>
+  </div>
+</header>
+
+<div id="lienzo-wrap">
+  <svg id="lienzo" role="img" aria-label="Diagrama de la arquitectura del pipeline en Google Cloud"></svg>
+  <div class="zoom">
+    <button id="z-mas" title="Acercar (+)">+</button>
+    <button id="z-menos" title="Alejar (−)">−</button>
+    <button id="z-fit" title="Encuadrar todo (0)">⤢</button>
+  </div>
+</div>
+
+<aside>
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-esc" aria-selected="true">Escenario</button>
+    <button role="tab" id="tab-pieza" aria-selected="false">Pieza</button>
+  </div>
+  <div class="contenido" id="panel"></div>
+</aside>
+
+<section id="abajo">
+  <div id="gantt"></div>
+  <div id="log"><div class="titulo"><span>Log (como en Cloud Logging, con el reloj del mes)</span></div><div id="lineas"></div></div>
+</section>
+
+<script>
+"use strict";
+// Si algo falla, queda marcado en <body data-error> (lo lee la prueba con Chrome headless).
+window.addEventListener("error", (e) => { document.body.dataset.error = e.message; });
+// ---------------------------------------------------------------------------------------------
+// Datos: los dos bloques JSON del principio. Todo lo que se dibuja sale de ahí.
+// ---------------------------------------------------------------------------------------------
+const $ = (s) => document.querySelector(s);
+const T = JSON.parse($("#tiempos").textContent);
+const A = JSON.parse($("#arquitectura").textContent);
+const NS = "http://www.w3.org/2000/svg";
+const N = Object.fromEntries(A.nodos.map((n) => [n.id, n]));
+const PASOS = A.pasos;
+const S = T.pasos_s;
+const L = T.latencias_estimadas_s;
+const svg = $("#lienzo");
+const TODO = { x: 10, y: 10, w: 1695, h: 1045 };          // encuadre completo
+const MARCO_JOB = { x: 1150, y: 62, w: 540, h: 625 };     // el job + los buckets que toca
+const CATS = { persona: "Operador", almacen: "Almacenamiento", eventos: "Eventos", computo: "Cómputo",
+               fabrica: "Fábrica / imagen", seguridad: "IAM / estado", costo: "Costo" };
+
+function el(tag, attrs = {}, padre) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (padre) padre.appendChild(e);
+  return e;
+}
+function texto(padre, x, y, s, cls) { const t = el("text", { x, y, class: cls }, padre); t.textContent = s; return t; }
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function fmt(s) { return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>"); }
+function mmss(s) { const m = Math.floor(s / 60), r = Math.floor(s % 60); return `${m}:${String(r).padStart(2, "0")}`; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+
+// ---------------------------------------------------------------------------------------------
+// Dibujo
+// ---------------------------------------------------------------------------------------------
+const defs = el("defs", {}, svg);
+for (const [id, orient] of [["flecha", "auto"], ["flecha-ini", "auto-start-reverse"]]) {
+  const m = el("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient }, defs);
+  el("path", { d: "M0,0 L10,5 L0,10 z", class: "flecha" }, m);
+}
+const capaZonas = el("g", {}, svg), capaAristas = el("g", {}, svg), capaNodos = el("g", {}, svg);
+const capaPulsos = el("g", {}, svg), capaToken = el("g", {}, svg);
+
+for (const z of A.zonas) {
+  el("rect", { x: z.x, y: z.y, width: z.w, height: z.h, rx: 16, class: `zona zona-${z.estilo}` }, capaZonas);
+  texto(capaZonas, z.x + 16, z.y + 24, z.titulo, "zona-titulo");
+}
+texto(capaZonas, 1060, 778, "Cuentas de servicio: una por pieza (ADR 0013)", "zona-titulo");
+
+const aristas = {};
+for (const a of A.aristas) {
+  const g = el("g", { class: `arista arista-${a.estilo}${a.oculta ? " oculta" : ""}` }, capaAristas);
+  const attrs = { d: a.d, class: "linea", "marker-end": "url(#flecha)" };
+  if (a.doble) attrs["marker-start"] = "url(#flecha-ini)";
+  const p = el("path", attrs, g);
+  if (a.etiqueta) texto(g, a.etiqueta.x, a.etiqueta.y, a.etiqueta.texto, "arista-etiqueta");
+  aristas[a.id] = { g, p, def: a };
+}
+
+const gNodo = {}, gPaso = {}, posPaso = {};
+const COLS = [1185, 1345, 1505], FILAS_Y = [160, 232, 304, 376], PW = 150, PH = 56;
+let resumenJob, pasosJob, llenoJob, estadoJobTxt;
+
+for (const n of A.nodos) {
+  if (n.id === "job") { dibujarJob(n); continue; }
+  const g = el("g", { class: `nodo cat-${n.cat}`, "data-id": n.id, tabindex: 0, role: "button", "aria-label": `${n.tipo}: ${n.titulo}` }, capaNodos);
+  el("rect", { x: n.x, y: n.y, width: n.w, height: n.h, rx: 10, class: "caja" }, g);
+  const cx = n.x + n.w / 2;
+  if (n.h <= 60) { texto(g, cx, n.y + 19, n.tipo.toUpperCase(), "n-tipo"); texto(g, cx, n.y + 40, n.titulo, "n-titulo"); }
+  else if (n.h < 85) { texto(g, cx, n.y + 19, n.tipo.toUpperCase(), "n-tipo"); texto(g, cx, n.y + 41, n.titulo, "n-titulo"); if (n.sub) texto(g, cx, n.y + 59, n.sub, "n-sub"); }
+  else { texto(g, cx, n.y + 24, n.tipo.toUpperCase(), "n-tipo"); texto(g, cx, n.y + 50, n.titulo, "n-titulo"); if (n.sub) texto(g, cx, n.y + 72, n.sub, "n-sub"); }
+  gNodo[n.id] = g;
+}
+
+function dibujarJob(n) {
+  const g = el("g", { class: "nodo cat-computo job", "data-id": "job", tabindex: 0, role: "button", "aria-label": "Cloud Run Job produccion" }, capaNodos);
+  el("rect", { x: n.x, y: n.y, width: n.w, height: n.h, rx: 14, class: "caja" }, g);
+  texto(g, n.x + 18, n.y + 26, n.tipo.toUpperCase(), "n-tipo izq");
+  texto(g, n.x + 18, n.y + 52, n.titulo, "n-titulo grande izq");
+  texto(g, n.x + 18, n.y + 72, n.sub, "n-sub izq");
+  const cx = n.x + n.w / 2;
+  // Vista lejana: un resumen. Vista cercana (zoom): los 12 pasos.
+  resumenJob = el("g", {}, g);
+  texto(resumenJob, cx, n.y + 180, String(PASOS.length), "resumen-num").setAttribute("text-anchor", "middle");
+  texto(resumenJob, cx, n.y + 208, "pasos: acercate (rueda o +) para verlos", "resumen-txt").setAttribute("text-anchor", "middle");
+  el("rect", { x: n.x + 50, y: n.y + 250, width: n.w - 100, height: 16, rx: 8, class: "pista-job" }, resumenJob);
+  llenoJob = el("rect", { x: n.x + 50, y: n.y + 250, width: 0, height: 16, rx: 8, class: "lleno-job" }, resumenJob);
+  estadoJobTxt = texto(resumenJob, cx, n.y + 300, "esperando un mes", "resumen-txt");
+  estadoJobTxt.setAttribute("text-anchor", "middle");
+  pasosJob = el("g", {}, g);
+  PASOS.forEach((p, i) => {
+    const x = COLS[i % 3], y = FILAS_Y[Math.floor(i / 3)];
+    const gp = el("g", { class: "paso", "data-id": "paso:" + p.id }, pasosJob);
+    el("rect", { x, y, width: PW, height: PH, rx: 8, class: "caja-paso" }, gp);
+    texto(gp, x + 10, y + 22, `${i + 1}. ${p.id}`, "p-nombre");
+    const est = T.pasos_estimados.includes(p.id) ? " (est.)" : "";
+    texto(gp, x + 10, y + 42, `${S[p.id]} s${est}`, "p-seg");
+    gPaso[p.id] = gp; posPaso[p.id] = { x: x + PW - 16, y: y + 16 };
+  });
+  texto(pasosJob, n.x + 18, n.y + 382, "orden: izquierda → derecha, arriba → abajo · clic en un paso: su ficha", "n-sub izq");
+  gNodo.job = g;
+}
+
+const token = el("g", { class: "token" }, capaToken);
+el("circle", { r: 11 }, token);
+const tokenTxt = texto(token, 15, -12, "", "");
+
+// Leyenda (va en el panel del escenario)
+const LEYENDA = `<div class="leyenda">${Object.entries(CATS).map(([c, t]) =>
+  `<span><i style="background:var(--${c}-bg);border-color:var(--${c}-fg)"></i>${t}</span>`).join("")}</div>
+  <p class="vacio">Línea llena: flujo del mes · rayada: imagen · punteada: operación manual. Los puntos que viajan son lecturas y escrituras en los buckets.</p>`;
+
+// ---------------------------------------------------------------------------------------------
+// Cámara: zoom y paneo sobre el viewBox
+// ---------------------------------------------------------------------------------------------
+let vista = { ...TODO }, kFit = 1, tween = null;
+let marco = TODO; // el encuadre pedido (TODO o MARCO_JOB); null si el usuario movió la cámara a mano
+const kActual = () => svg.clientWidth / vista.w;
+function marcoConAspecto(b) {
+  const ar = svg.clientWidth / Math.max(1, svg.clientHeight);
+  let w = b.w, h = b.h;
+  if (w / h > ar) h = w / ar; else w = h * ar;
+  return { x: b.x + b.w / 2 - w / 2, y: b.y + b.h / 2 - h / 2, w, h };
+}
+function aplicarVista() {
+  svg.setAttribute("viewBox", `${vista.x} ${vista.y} ${vista.w} ${vista.h}`);
+  // Zoom semántico: los pasos del job aparecen al acercarse (relativo al encuadre completo).
+  const r = kActual() / kFit;
+  const o = clamp((r - 1.25) / 0.3, 0, 1);
+  pasosJob.style.opacity = o; pasosJob.style.pointerEvents = o > 0.5 ? "auto" : "none";
+  resumenJob.style.opacity = 1 - o;
+}
+function irA(b, animar = true) {
+  marco = b;
+  const destino = marcoConAspecto(b);
+  if (!animar || matchMedia("(prefers-reduced-motion: reduce)").matches) { tween = null; vista = destino; aplicarVista(); return; }
+  tween = { desde: { ...vista }, hasta: destino, t0: performance.now(), dur: 650 };
+}
+function pasoTween(ahora) {
+  if (!tween) return;
+  const t = clamp((ahora - tween.t0) / tween.dur, 0, 1), e = ease(t);
+  for (const k of ["x", "y", "w", "h"]) vista[k] = tween.desde[k] + (tween.hasta[k] - tween.desde[k]) * e;
+  aplicarVista();
+  if (t >= 1) tween = null;
+}
+function recalcularFit() { kFit = svg.clientWidth / marcoConAspecto(TODO).w; }
+function aSvg(ev) {
+  const r = svg.getBoundingClientRect();
+  return { x: vista.x + (ev.clientX - r.left) / r.width * vista.w, y: vista.y + (ev.clientY - r.top) / r.height * vista.h };
+}
+function zoomEn(punto, f) {
+  const k = kActual() / f;
+  if (k < kFit * 0.6 || k > kFit * 6) return;
+  tween = null;
+  vista = { x: punto.x - (punto.x - vista.x) * f, y: punto.y - (punto.y - vista.y) * f, w: vista.w * f, h: vista.h * f };
+  aplicarVista();
+}
+function soltarCamara() { $("#seguir").checked = false; camara = null; marco = null; }
+svg.addEventListener("wheel", (ev) => { ev.preventDefault(); soltarCamara(); zoomEn(aSvg(ev), Math.exp(ev.deltaY * 0.0015)); }, { passive: false });
+let arrastre = null;
+svg.addEventListener("pointerdown", (ev) => { arrastre = { x: ev.clientX, y: ev.clientY, v: { ...vista }, movio: false }; });
+svg.addEventListener("pointermove", (ev) => {
+  if (!arrastre) return;
+  const dx = ev.clientX - arrastre.x, dy = ev.clientY - arrastre.y;
+  if (!arrastre.movio && Math.hypot(dx, dy) < 4) return;
+  if (!arrastre.movio) { arrastre.movio = true; svg.setPointerCapture(ev.pointerId); svg.classList.add("arrastrando"); soltarCamara(); tween = null; }
+  const k = kActual();
+  vista.x = arrastre.v.x - dx / k; vista.y = arrastre.v.y - dy / k; aplicarVista();
+});
+svg.addEventListener("pointerup", (ev) => {
+  const fue = arrastre; arrastre = null; svg.classList.remove("arrastrando");
+  if (fue && !fue.movio) {
+    const objetivo = ev.target.closest("[data-id]");
+    if (objetivo) seleccionar(objetivo.getAttribute("data-id"));
+  }
+});
+svg.addEventListener("keydown", (ev) => {
+  const objetivo = ev.target.closest && ev.target.closest("[data-id]");
+  if (objetivo && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); ev.stopPropagation(); seleccionar(objetivo.getAttribute("data-id")); }
+});
+function centro() { return { x: vista.x + vista.w / 2, y: vista.y + vista.h / 2 }; }
+$("#z-mas").onclick = () => { soltarCamara(); zoomEn(centro(), 1 / 1.3); };
+$("#z-menos").onclick = () => { soltarCamara(); zoomEn(centro(), 1.3); };
+$("#z-fit").onclick = () => irA(TODO);
+new ResizeObserver(() => {
+  if (!svg.clientWidth || !svg.clientHeight) return;
+  recalcularFit();
+  if (marco) { tween = null; vista = marcoConAspecto(marco); }       // seguía un encuadre: se rehace
+  else { const c = centro(), k = vista.w ? kActual() : kFit;          // cámara a mano: misma escala y centro
+    vista.w = svg.clientWidth / k; vista.h = svg.clientHeight / k; vista.x = c.x - vista.w / 2; vista.y = c.y - vista.h / 2; }
+  aplicarVista();
+}).observe(svg);
+
+// ---------------------------------------------------------------------------------------------
+// Línea de tiempo (Gantt) con los segundos de cada paso
+// ---------------------------------------------------------------------------------------------
+const FILAS = [
+  { k: "notificacion_pubsub", t: "notificación → Pub/Sub", s: L.notificacion_pubsub, est: true },
+  { k: "eventarc_workflow", t: "Eventarc → workflow", s: L.eventarc_workflow, est: true },
+  { k: "arranque_job", t: "arranque del job (cold start)", s: L.arranque_job, est: true },
+  ...PASOS.map((p, i) => ({ k: p.id, t: `${i + 1}. ${p.id}`, s: S[p.id], est: T.pasos_estimados.includes(p.id) })),
+];
+const TOTAL = FILAS.reduce((a, f) => a + f.s, 0);
+function dibujarGantt() {
+  let acum = 0;
+  const lim = T.limites_s;
+  const filas = FILAS.map((f) => {
+    const izq = acum / TOTAL * 100, anc = f.s / TOTAL * 100; acum += f.s;
+    return `<div class="fila${f.est ? " est" : ""}" data-fila="${f.k}" title="${esc(f.t)}: ${f.s} s${f.est ? " (estimado)" : ""}">
+      <span class="nombre">${esc(f.t)}</span><span class="pista"><span class="barra" style="left:${izq}%;width:${anc}%"></span></span>
+      <span class="seg">${f.s} s</span></div>`;
+  }).join("");
+  $("#gantt").innerHTML = `<div class="titulo"><span>Tiempos por paso · total ${mmss(TOTAL)} (${TOTAL.toFixed(0)} s) · objetivo vigente ${mmss(lim.objetivo_vigente)} (ADR ${T.limite_vigente_adr}) · consigna ${mmss(lim.consigna)}</span></div>
+    ${filas}<div class="titulo" style="margin-top:6px"><span>Medido: ${esc(T.fuente)} (${esc(T.medido_el)}). Rayado = estimado. ${esc(T.nota)}</span></div>`;
+}
+dibujarGantt();
+// Barra del reloj: escala hasta el límite de la consigna, con marcas en los dos límites.
+(function () {
+  const p = $(".presu"), lim = T.limites_s;
+  for (const [s, t] of [[lim.objetivo_vigente, `${mmss(lim.objetivo_vigente)} ADR ${T.limite_vigente_adr}`], [lim.consigna, mmss(lim.consigna)]]) {
+    const m = document.createElement("div"); m.className = "marca"; m.style.left = `calc(${s / lim.consigna * 100}% - 1px)`;
+    m.innerHTML = `<span>${esc(t)}</span>`; p.appendChild(m);
+  }
+})();
+
+// ---------------------------------------------------------------------------------------------
+// Escenarios: cada uno es una lista de "beats" (mover el token, correr un paso, una nota)
+// ---------------------------------------------------------------------------------------------
+const ESPERA = L.notificacion_pubsub + L.eventarc_workflow + L.arranque_job;
+const JOB_S = PASOS.reduce((a, p) => a + S[p.id], 0);
+const r1 = (x) => Math.round(x * 10) / 10;
+const mesMenos = (m, k) => { let a = Math.floor(m / 100), b = m % 100 - k; while (b < 1) { b += 12; a--; } return a * 100 + b; };
+
+function cadena(objeto, mes, comando, o = {}) {
+  const valido = /^input\/[0-9]{6}\.csv$/.test(objeto), r = o.rapido;
+  const b = [
+    { tipo: "mover", arista: "e_subir", s: 0, rapido: r, log: [["make", "INFO", comando]],
+      inicio: (st) => { st.reloj = 0; st.marcas = {}; } },
+    { tipo: "nodo", nodo: "entrada", s: 0, dur: 0.6, rapido: r, log: [["gcs", "INFO", `OBJECT_FINALIZE ${objeto}: desde acá corre el reloj del mes`]] },
+    { tipo: "mover", arista: "e_notif", s: L.notificacion_pubsub / 2, fila: "notificacion_pubsub", rapido: r },
+    { tipo: "mover", arista: "e_pub", s: L.notificacion_pubsub / 2, fila: "notificacion_pubsub", rapido: r,
+      log: [["pubsub", "INFO", "mensaje en meses-nuevos (JSON_API_V1, con el nombre del objeto)"]] },
+    { tipo: "mover", arista: "e_ea", s: L.eventarc_workflow / 2, fila: "eventarc_workflow", rapido: r,
+      log: [["eventarc", "INFO", "mes-nuevo: messagePublished → ejecuta despachar-mes"]] },
+    { tipo: "mover", arista: "e_wf", s: L.eventarc_workflow / 2, fila: "eventarc_workflow", rapido: r },
+  ];
+  if (valido) b.push({ tipo: "nodo", nodo: "workflow", s: 0, dur: 0.7, rapido: r,
+    log: [["workflow", "INFO", `filtrar: ${objeto} cumple ^input/[0-9]{6}\\.csv$ → mes = ${mes}`]] });
+  else b.push({ tipo: "nodo", nodo: "workflow", s: 0, dur: 1.2, color: "gris",
+    log: [["workflow", "WARNING", `ignorado (no es input/<yyyymm>.csv): ${objeto}`]],
+    fin: (st) => { st.marcas.workflow = "ignorado"; } });
+  return b;
+}
+function lanzar(mes, o = {}) {
+  return { tipo: "mover", arista: "e_run", s: L.arranque_job, fila: "arranque_job", rapido: o.rapido,
+    log: [["workflow", "INFO", `jobs.run produccion con args [pipeline.produccion, ${mes}]; espera a que termine`]],
+    inicio: (st) => { st.marcas.job = "corriendo"; st.marcas.workflow = "corriendo"; } };
+}
+function pasosDelJob(mes, o = {}) {
+  const b = [];
+  for (const p of PASOS) {
+    const foco = (o.foco || []).includes(p.id);
+    const beat = { tipo: "paso", paso: p.id, s: S[p.id], rapido: o.rapido && !foco, toca: p.toca, log: [], extra: (o.extra || {})[p.id] };
+    if (p.id === "reclamar") {
+      if (o.bloqueo) {
+        b.push({ ...beat, s: 0.2, color: "gris", toca: [{ nodo: "datos", modo: "lee", ruta: "ledger/<m>.json" }],
+          log: [["job", "INFO", `[${mes}] ledger en estado ok desde 2026-…T…: no se hace nada`],
+                ["nota", "INFO", "escribir_si_no_existe falla porque ledger/<m>.json ya existe (ifGenerationMatch=0): el job sale con 0 sin tocar nada"]],
+          fin: (st) => { st.pasos.reclamar = "salteado"; st.marcas.job = "ignorado"; } });
+        return b;
+      }
+      beat.inicio = (st) => { st.ledger[mes] = "en_curso"; };
+    } else if (p.id === "cerrar") {
+      const job = r1(JOB_S), esp = o.reproceso ? null : r1(ESPERA);
+      const total = o.reproceso ? job : r1(ESPERA + JOB_S);
+      beat.logFin = [["job", "INFO", `[${mes}] ok en ${total}s (espera ${esp === null ? "> 120" : esp}s, job ${job}s)`]];
+      if (o.reproceso) beat.logFin.push(["nota", "INFO", "la espera desde la subida original supera MAX_ESPERA_EVENTO (120 s): el total cuenta solo el job"]);
+      beat.inicio = (st) => { st.ledger[mes] = "ok"; };
+    } else if (o.falla === p.id) {
+      b.push({ ...beat, s: 3, color: "rojo", toca: [{ nodo: "modelos", modo: "lee", ruta: "catalogo/<id>/<version>/" }],
+        logFin: [["job", "ERROR", `[${mes}] FALLÓ en ${p.id}: ModeloInvalido('baseline_lgbm@v1: … no coincide con el sha256 del manifiesto')`],
+              ["nota", "INFO", "ledger.marcar(fallido, paso=puntuar): no se escribió output/churn_<m>.csv, porque elegir corre después de puntuar todas las estrategias"]],
+        falla: true, fin: (st) => { st.ledger[mes] = "fallido"; st.marcas.job = "fallido"; } });
+      return b;
+    } else {
+      beat.logFin = [["job", "INFO", `[${mes}] ${p.id} ${S[p.id]}s`]]; // el job lo imprime al terminar el paso
+    }
+    b.push(beat);
+  }
+  return b;
+}
+function vuelta(mes, o = {}) {
+  return { tipo: "mover", arista: "e_run", inverso: true, s: 0, rapido: o.rapido, color: "verde",
+    log: [["workflow", "INFO", `job ok para ${mes}`]], fin: (st) => { st.marcas.workflow = "ok"; st.marcas.job = "ok"; } };
+}
+function nota(texto, dur = 1) { return { tipo: "nota", s: 0, dur, log: [["nota", "INFO", texto]] }; }
+
+const MES = 202007;
+const ESCENARIOS = {
+  normal: {
+    titulo: "1 · Un mes normal",
+    desc: "Se sube `input/202007.csv`. El evento recorre la cola hasta el workflow, que lanza el job. El job corre sus 12 pasos y deja la salida, el reporte y el ledger en `ok`.",
+    mirar: ["El reloj arranca con la creación del objeto, no cuando arranca el job.", "`puntuar` es casi todo el tiempo del mes (7 predicciones LightGBM de 2.689 árboles).", "Cada paso lee o escribe un bucket distinto: mirá los puntos que viajan por las flechas."],
+    ledger: { 202006: "ok" },
+    beats: () => [...cadena(`input/${MES}.csv`, MES, `make subir MES=${MES} → gcloud storage cp … gs://<prefijo>-entrada/input/${MES}.csv`),
+      lanzar(MES), ...pasosDelJob(MES), vuelta(MES),
+      { tipo: "fin", s: 0, dur: 0.6, log: [["nota", "INFO", `listo: output/churn_${MES}.csv y reporte/ en <prefijo>-salidas; make estado-nube muestra ${MES} ok`]] }],
+  },
+  ignorado: {
+    titulo: "2 · Un archivo con otro nombre",
+    desc: "Alguien sube `notas.txt` a `input/`. La notificación sale igual (el prefijo coincide), pero el workflow filtra el nombre con `^input/[0-9]{6}\\.csv$`, loguea un WARNING y termina sin lanzar el job.",
+    mirar: ["Un archivo fuera de `input/` ni siquiera notifica (`object_name_prefix`).", "El job no arranca: no se gasta nada de cómputo.", "Así se hizo una de las pruebas de humo del 2026-11-28."],
+    ledger: { 202006: "ok" },
+    beats: () => [...cadena("input/notas.txt", MES, "gcloud storage cp notas.txt gs://<prefijo>-entrada/input/notas.txt (a mano: make subir siempre escribe input/<MES>.csv)"),
+      { tipo: "fin", s: 0, dur: 0.6, log: [["nota", "INFO", "la ejecución del workflow termina ok con «ignorado input/notas.txt»; el job nunca corrió"]] }],
+  },
+  duplicado: {
+    titulo: "3 · El mismo mes dos veces",
+    desc: "202007 ya está `ok` y alguien lo vuelve a subir (o Pub/Sub entrega el mismo mensaje dos veces, que puede pasar). Todo el camino se repite hasta el job, pero `reclamar` no puede crear el ledger y el job termina sin hacer nada (ADR 0004).",
+    mirar: ["El workflow no sabe nada de duplicados: solo despacha. La garantía está en el ledger.", "El job sale con 0: para el workflow es un éxito, pero no se tocó ningún dato.", "Para volver a procesar un mes hay que decidirlo: `make reprocesar-nube` (escenario 4)."],
+    ledger: { 202006: "ok", 202007: "ok" },
+    beats: () => [nota("202007 ya figura ok en el ledger. Se sube de nuevo el mismo archivo.", 1.2),
+      ...cadena(`input/${MES}.csv`, MES, `make subir MES=${MES} (otra vez)`), lanzar(MES), ...pasosDelJob(MES, { bloqueo: true }),
+      { tipo: "mover", arista: "e_run", inverso: true, s: 0, color: "gris", log: [["workflow", "INFO", `job ok para ${MES}`]],
+        fin: (st) => { st.marcas.workflow = "ok"; } },
+      { tipo: "fin", s: 0, dur: 0.6, log: [["nota", "INFO", "nada cambió: ni historia, ni scores, ni salida. El ledger sigue ok con los tiempos de la primera corrida."]] }],
+  },
+  falla: {
+    titulo: "4 · Un paso falla y se reprocesa",
+    desc: "El job llega a `puntuar` y un modelo no pasa el chequeo de su manifiesto. El ledger queda `fallido` con el paso y el error, el job sale con 1 y la ejecución del workflow falla. Nada se reintenta solo: alguien mira, arregla y decide `make reprocesar-nube`.",
+    mirar: ["`max_retries = 0` en el job y el ledger `fallido`: que algo se procese dos veces es siempre una decisión de alguien.", "No queda `output/churn_<m>.csv` a medias: la salida se escribe recién después de puntuar todo.", "El reproceso no sube el archivo de nuevo (dispararía otro evento): lanza el job directo con gcloud."],
+    ledger: { 202006: "ok" },
+    beats: () => [...cadena(`input/${MES}.csv`, MES, `make subir MES=${MES} → gcloud storage cp … gs://<prefijo>-entrada/input/${MES}.csv`),
+      lanzar(MES), ...pasosDelJob(MES, { falla: "puntuar" }),
+      { tipo: "mover", arista: "e_run", inverso: true, s: 0, color: "rojo",
+        log: [["workflow", "ERROR", `el job falló para ${MES}: {"message":"… exit code 1 …"}`],
+              ["nota", "INFO", "la ejecución del workflow queda fallida y se ve en la consola"]],
+        fin: (st) => { st.marcas.workflow = "fallido"; } },
+      { tipo: "nodo", nodo: "laptop", s: 0, dur: 1.3, color: "rojo",
+        log: [["make", "INFO", "make estado-nube"], ["make", "INFO", `${MES}  fallido   total=-s  falló en puntuar: ModeloInvalido(…)`],
+              ["nota", "INFO", "se arregla la causa (por ejemplo, se vuelve a publicar el modelo) y alguien decide reprocesar"]] },
+      { tipo: "nodo", nodo: "datos", s: 0, dur: 1.1, color: "rojo",
+        log: [["make", "INFO", `make reprocesar-nube MES=${MES}`], ["gcs", "INFO", `borra <prefijo>-datos/ledger/${MES}.json (ledger.liberar)`]],
+        fin: (st) => { delete st.ledger[MES]; } },
+      { tipo: "mover", arista: "e_reproc", s: 0, dur: 1.6, mostrar: "e_reproc",
+        log: [["make", "INFO", `gcloud run jobs execute produccion --region us-central1 --args=pipeline.produccion,${MES} --wait`]],
+        inicio: (st) => { st.reloj = 0; st.pasos = {}; st.filas = {}; st.marcas.workflow = null; st.marcas.job = "corriendo"; } },
+      ...pasosDelJob(MES, { reproceso: true }),
+      { tipo: "nodo", nodo: "laptop", s: 0, dur: 1, color: "verde", log: [["make", "INFO", `[${MES}] estado: ok`]],
+        fin: (st) => { st.marcas.job = "ok"; } },
+      { tipo: "fin", s: 0, dur: 0.6, log: [["nota", "INFO", `reprocesado: ${MES} ok. El reporte toma la última corrida de cada mes.`]] }],
+  },
+  madurar: {
+    titulo: "5 · La clase madura dos meses después",
+    desc: "Se procesan 202007, 202008 y 202009 seguidos, como en la clase (202001–06 ya están `ok`; si no, `validar_entrada` rechaza el salto). La clase de un mes se completa recién dos meses después: BAJA_2 en m quiere decir que el cliente está en m+1 y no en m+2.",
+    mirar: ["`reconstruir_clase`: con cada mes nuevo se conoce BAJA_1 de m−1 y la clase completa de m−2.", "`madurar`: el reporte suma la ganancia real de los meses que maduraron.", "Al procesar 202009, el reporte ya muestra la ganancia real de 202007."],
+    ledger: { 202005: "ok", 202006: "ok" },
+    clase: true,
+    beats: () => {
+      const b = [];
+      for (const m of [202007, 202008, 202009]) {
+        const extra = {
+          reconstruir_clase: { log: [["nota", "INFO", `clase: ${mesMenos(m, 2)} completa · ${mesMenos(m, 1)} solo BAJA_1 · ${m} sin clase`]],
+                               fin: (st) => { st.clase.push(m); } },
+          madurar: { log: [["nota", "INFO", `metricas/maduras.parquet: ganancia real hasta ${mesMenos(m, 2)}${m === 202009 ? " (¡el primer mes de la clase!)" : ""}`]] },
+        };
+        b.push(...cadena(`input/${m}.csv`, m, `make subir MES=${m}`, { rapido: true }), lanzar(m, { rapido: true }),
+          ...pasosDelJob(m, { rapido: true, foco: ["reconstruir_clase", "madurar"], extra }), vuelta(m, { rapido: true }));
+        if (m < 202009) b.push({ tipo: "nota", s: 0, dur: 0.8, log: [["nota", "INFO", `${m} ok. Se sube el siguiente recién después del ok (chequeo de secuencia).`]],
+            fin: (st) => { st.reiniciarVisual = true; } });
+      }
+      b.push({ tipo: "fin", s: 0, dur: 0.6, log: [["nota", "INFO", "fin: 202007 ya tiene ganancia real en el reporte"]] });
+      return b;
+    },
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// Motor de la animación
+// ---------------------------------------------------------------------------------------------
+let esc_ = "normal", beats = [], idx = 0, prog = 0, iniciado = false, jugando = false, vel = 1;
+let st = null, pos = { x: 120, y: 210 }, desde = { ...pos }, pulsos = [], camara = "todo";
+const centroNodo = (id) => { const n = N[id]; return { x: n.x + n.w / 2, y: n.y + n.h / 2 }; };
+const ARISTA_BUCKET = { entrada: ["e_entrada_job", true], modelos: ["e_modelos_job", true], datos: ["e_job_datos", false], salidas: ["e_job_salidas", false] };
+
+function cargar(id) {
+  esc_ = id; const sc = ESCENARIOS[id];
+  beats = sc.beats(); idx = 0; prog = 0; iniciado = false; jugando = false;
+  st = { ledger: { ...sc.ledger }, clase: [], reloj: 0, marcas: {}, pasos: {}, filas: {} };
+  pos = centroNodo("laptop"); desde = { ...pos };
+  aristas.e_reproc.g.classList.add("oculta");
+  limpiarPulsos(); $("#lineas").innerHTML = "";
+  tokenTxt.textContent = String(id === "madurar" ? 202007 : MES); token.setAttribute("class", "token");
+  pintar(); dibujarToken(); botones(); mostrarTab("esc");
+  if ($("#seguir").checked) { camara = "todo"; irA(TODO); }
+}
+function durMs(b) {
+  let d = b.tipo === "paso" ? 450 + 260 * Math.log10(1 + b.s) : 900 * (b.dur || 1);
+  if (b.rapido) d *= 0.35;
+  return d / vel;
+}
+function empezar(b) {
+  iniciado = true; desde = { ...pos };
+  if (b.inicio) b.inicio(st);
+  if (b.extra && b.extra.inicio) b.extra.inicio(st);
+  const logs = [...(b.log || []), ...((b.extra && b.extra.log) || [])];
+  if (b.toca && !b.falla && !(b.color === "gris")) for (const t of b.toca)
+    logs.push(["gcs", "INFO", `${t.modo === "lee" ? "lee   " : "escribe"} <prefijo>-${t.nodo}/${t.ruta.replaceAll("<m>", tokenTxt.textContent)}`]);
+  for (const [f, sev, txt] of logs) escribirLog(f, sev, txt);
+  if (b.mostrar) aristas[b.mostrar].g.classList.remove("oculta");
+  if (b.fila) st.filas[b.fila] = "activa";
+  if (b.paso) { st.pasos[b.paso] = "activo"; st.filas[b.paso] = "activa"; }
+  if (b.tipo === "mover") aristas[b.arista].g.classList.add("activa");
+  for (const t of b.toca || []) {
+    gNodo[t.nodo].classList.add("tocado");
+    const [ar, haciaJob] = ARISTA_BUCKET[t.nodo];
+    pulsos.push({ c: el("circle", { r: 6, class: `pulso ${t.modo}` }, capaPulsos), ar, inv: (t.modo === "lee") !== haciaJob });
+  }
+  if (b.nodo) gNodo[b.nodo].classList.add("tocado");
+  token.setAttribute("class", "token" + (b.color ? " " + b.color : ""));
+  moverCamara(b); pintar();
+}
+function terminar(b) {
+  st.reloj += b.s;
+  if (b.fila) st.filas[b.fila] = "hecha";
+  if (b.paso) { st.pasos[b.paso] = b.falla ? "falla" : (st.pasos[b.paso] === "salteado" ? "salteado" : "hecho"); st.filas[b.paso] = b.falla ? "falla" : "hecha"; }
+  for (const [f, sev, txt] of b.logFin || []) escribirLog(f, sev, txt);
+  if (b.fin) b.fin(st);
+  if (b.extra && b.extra.fin) b.extra.fin(st);
+  if (b.tipo === "mover") aristas[b.arista].g.classList.remove("activa");
+  if (b.nodo) gNodo[b.nodo].classList.remove("tocado");
+  for (const t of b.toca || []) gNodo[t.nodo].classList.remove("tocado");
+  limpiarPulsos();
+  if (st.reiniciarVisual) { // escenario 5: entre un mes y el siguiente (el último queda como terminó)
+    st.reiniciarVisual = false;
+    const siguiente = beats.slice(idx + 1).find((x) => x.tipo === "mover" && x.arista === "e_subir");
+    const m = siguiente && siguiente.log[0][2].match(/MES=(\d{6})/);
+    if (m) { tokenTxt.textContent = m[1]; st.pasos = {}; st.filas = {}; st.marcas = {}; pos = centroNodo("laptop"); }
+  }
+  pintar();
+}
+function limpiarPulsos() { for (const p of pulsos) p.c.remove(); pulsos = []; }
+function dibujarBeat(b, p) {
+  if (b.tipo === "mover") {
+    const a = aristas[b.arista].p, len = a.getTotalLength(), q = ease(p);
+    const pt = a.getPointAtLength((b.inverso ? 1 - q : q) * len); pos = { x: pt.x, y: pt.y };
+  } else if (b.tipo === "paso") {
+    const d = posPaso[b.paso], q = ease(clamp(p / 0.35, 0, 1));
+    pos = { x: desde.x + (d.x - desde.x) * q, y: desde.y + (d.y - desde.y) * q };
+  } else if (b.tipo === "nodo") {
+    const d = centroNodo(b.nodo), q = ease(clamp(p / 0.5, 0, 1));
+    pos = { x: desde.x + (d.x - desde.x) * q, y: desde.y + (d.y - desde.y) * q };
+  }
+  const q = clamp((p - 0.15) / 0.7, 0, 1);
+  for (const pu of pulsos) {
+    const a = aristas[pu.ar].p, len = a.getTotalLength();
+    const pt = a.getPointAtLength((pu.inv ? 1 - q : q) * len);
+    pu.c.setAttribute("cx", pt.x); pu.c.setAttribute("cy", pt.y); pu.c.style.opacity = q > 0 && q < 1 ? 1 : 0;
+  }
+  dibujarToken(); relojUI(st.reloj + b.s * p);
+}
+function dibujarToken() { token.setAttribute("transform", `translate(${pos.x},${pos.y})`); }
+function moverCamara(b) {
+  if (!$("#seguir").checked) return;
+  const quiero = b.tipo === "paso" ? "job" : (b.tipo === "mover" || b.tipo === "nodo") ? "todo" : camara;
+  if (quiero !== camara) { camara = quiero; irA(quiero === "job" ? MARCO_JOB : TODO); }
+}
+function avanzarUno() {
+  if (idx >= beats.length) return;
+  const b = beats[idx];
+  if (!iniciado) empezar(b);
+  dibujarBeat(b, 1); terminar(b); idx++; prog = 0; iniciado = false;
+}
+let ultimo = performance.now();
+function cuadro(ahora) {
+  const dt = Math.min(100, ahora - ultimo); ultimo = ahora;
+  if (jugando && idx < beats.length) {
+    const b = beats[idx];
+    if (!iniciado) empezar(b);
+    prog += dt / durMs(b);
+    if (prog >= 1) { avanzarUno(); if (idx >= beats.length) { jugando = false; botones(); } }
+    else dibujarBeat(b, prog);
+  }
+  pasoTween(ahora);
+  requestAnimationFrame(cuadro);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Estado visual: nodos, pasos, Gantt, reloj, panel
+// ---------------------------------------------------------------------------------------------
+function pintar() {
+  for (const [id, g] of Object.entries(gNodo)) {
+    const m = st.marcas[id];
+    if (m) g.setAttribute("data-estado", m); else g.removeAttribute("data-estado");
+  }
+  const hechos = PASOS.filter((p) => ["hecho", "falla", "salteado"].includes(st.pasos[p.id])).length;
+  const activo = PASOS.find((p) => st.pasos[p.id] === "activo");
+  for (const p of PASOS) {
+    const e = st.pasos[p.id];
+    gPaso[p.id].setAttribute("class", "paso" + (e ? " " + e : "") + (seleccion === "paso:" + p.id ? " seleccionado" : ""));
+  }
+  llenoJob.setAttribute("width", (N.job.w - 100) * hechos / PASOS.length);
+  const fallo = PASOS.find((p) => st.pasos[p.id] === "falla");
+  estadoJobTxt.textContent = fallo ? `falló en ${fallo.id}` : activo ? `paso ${PASOS.indexOf(activo) + 1}/${PASOS.length} · ${activo.id}`
+    : hechos === PASOS.length ? "ok" : st.pasos.reclamar === "salteado" ? "ya procesado: no hace nada" : hechos ? `${hechos}/${PASOS.length}` : "esperando un mes";
+  for (const f of document.querySelectorAll(".fila")) {
+    const e = st.filas[f.dataset.fila];
+    f.className = "fila" + (FILAS.find((x) => x.k === f.dataset.fila).est ? " est" : "") + (e ? " " + e : "");
+  }
+  relojUI(st.reloj);
+  if (tab === "esc") panelEscenario();
+}
+function relojUI(s) {
+  $("#reloj").textContent = mmss(s);
+  $("#presu-lleno").style.width = `${clamp(s / T.limites_s.consigna, 0, 1) * 100}%`;
+}
+function escribirLog(fuente, sev, txt) {
+  const d = document.createElement("div");
+  d.className = "l " + (fuente === "nota" ? "nota" : sev);
+  d.innerHTML = fuente === "nota" ? `→ ${esc(txt)}` : `<span class="t">[${mmss(st.reloj)}]</span> <span class="f">${esc(fuente)}</span>${sev !== "INFO" ? esc(sev) + " " : ""}${esc(txt)}`;
+  const c = $("#lineas"); c.appendChild(d); $("#log").scrollTop = $("#log").scrollHeight;
+}
+function botones() {
+  $("#b-play").textContent = jugando ? "⏸ Pausa" : (idx >= beats.length ? "↺ De nuevo" : "▶ Play");
+  $("#b-paso").disabled = idx >= beats.length;
+}
+
+// Panel lateral
+let tab = "esc", seleccion = null;
+function mostrarTab(t) {
+  tab = t; $("#tab-esc").setAttribute("aria-selected", t === "esc"); $("#tab-pieza").setAttribute("aria-selected", t === "pieza");
+  if (t === "esc") panelEscenario(); else panelPieza();
+}
+$("#tab-esc").onclick = () => mostrarTab("esc");
+$("#tab-pieza").onclick = () => mostrarTab("pieza");
+function chipLedger(e) { return `<span class="chip ${e || "libre"}">${e || "sin registro"}</span>`; }
+function panelEscenario() {
+  const sc = ESCENARIOS[esc_];
+  const meses = [...new Set([...Object.keys(sc.ledger), ...Object.keys(st.ledger), ...(esc_ === "madurar" ? ["202007", "202008", "202009"] : [String(MES)])])].sort();
+  let h = `<h2>${esc(sc.titulo)}</h2><p>${fmt(sc.desc)}</p><h3>Qué mirar</h3><ul>${sc.mirar.map((m) => `<li>${fmt(m)}</li>`).join("")}</ul>`;
+  h += `<h3>Ledger (<code>&lt;prefijo&gt;-datos/ledger/</code>)</h3><table class="t"><tr><th>mes</th><th>estado</th></tr>${meses.map((m) => `<tr><td><code>${m}</code></td><td>${chipLedger(st.ledger[m])}</td></tr>`).join("")}</table>`;
+  if (sc.clase) {
+    const cols = [202005, 202006, 202007, 202008, 202009];
+    const celda = (proc, c) => c > proc ? "" : c === proc ? "—" : c === mesMenos(proc, 1) ? "BAJA_1" : c === mesMenos(proc, 2) ? "<b>completa</b>" : "✓";
+    h += `<h3>Qué se sabe de la clase de cada mes</h3><table class="t"><tr><th>al procesar</th>${cols.map((c) => `<th>…${String(c).slice(4)}</th>`).join("")}</tr>
+      ${st.clase.map((p) => `<tr><td><code>${p}</code></td>${cols.map((c) => `<td>${celda(p, c)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="6" class="vacio">todavía no se procesó ningún mes</td></tr>`}</table>
+      <p class="vacio">— sin clase · BAJA_1: solo se sabe quién se fue en m+1 · completa: ya hay ganancia real en el reporte</p>`;
+  }
+  h += `<h3>Leyenda</h3>${LEYENDA}<h3>Controles</h3><ul><li>Espacio: play/pausa · →: un paso · R: reiniciar · + / − / 0: zoom</li><li>Rueda o los botones para el zoom; arrastrar para moverse. Al acercarte al job aparecen sus 12 pasos.</li><li>Clic en cualquier pieza o paso para ver qué es, qué recurso de Terraform lo crea, qué ADR lo justifica y qué permisos tiene.</li></ul>`;
+  $("#panel").innerHTML = h;
+}
+function listaAdr(ids) {
+  if (!ids.length) return `<p class="vacio">ninguno específico</p>`;
+  return `<ul class="adr">${ids.map((i) => { const a = A.adrs[i]; return `<li><a href="../adr/${esc(a.archivo)}" target="_blank" rel="noopener">${i}</a> ${esc(a.titulo)} <span class="chip ${a.estado === "Aceptado" ? "ok" : "en_curso"}">${esc(a.estado)}</span></li>`; }).join("")}</ul>`;
+}
+function listaPermisos(ps) { return ps.length ? `<ul>${ps.map((p) => `<li>${fmt(p.texto)}<br><code>${esc(p.tf)}</code></li>`).join("")}</ul>` : `<p class="vacio">—</p>`; }
+function panelPieza() {
+  if (!seleccion) { $("#panel").innerHTML = `<p class="vacio">Hacé clic en una pieza del diagrama (o en un paso del job, con zoom) para ver su ficha.</p>`; return; }
+  let h;
+  if (seleccion.startsWith("paso:")) {
+    const p = PASOS.find((x) => x.id === seleccion.slice(5)), i = PASOS.indexOf(p);
+    h = `<span class="etq-cat" style="color:var(--computo-fg)">Paso ${i + 1} de ${PASOS.length} del job</span><h2>${esc(p.id)}</h2><p>${fmt(p.que)}</p>
+      <h3>Código</h3><p><code>${esc(p.funcion)}</code> en <code>${esc(p.archivo)}</code></p>
+      <h3>Lee y escribe</h3><ul>${p.toca.map((t) => `<li>${t.modo === "lee" ? "lee" : "escribe"} <code>&lt;prefijo&gt;-${esc(t.nodo)}/${esc(t.ruta)}</code></li>`).join("")}</ul>
+      <h3>Tiempo</h3><p>${S[p.id]} s${T.pasos_estimados.includes(p.id) ? " (estimado)" : ` (medido: ${esc(T.medido_el)}, local)`}</p>
+      <h3>ADR</h3>${listaAdr(p.adr)}`;
+  } else {
+    const n = N[seleccion];
+    const sa = n.cuenta ? N[n.cuenta] : null;
+    h = `<span class="etq-cat" style="color:var(--${n.cat}-fg)">${esc(n.tipo)}</span><h2>${esc(n.titulo)}</h2><p>${fmt(n.que)}</p>
+      <h3>Recurso real</h3><p><code>${esc(n.recurso)}</code></p>
+      <h3>Terraform y archivos</h3>${n.terraform.length ? `<ul>${n.terraform.map((t) => `<li><code>${esc(t)}</code></li>`).join("")}</ul>` : `<p class="vacio">no lo crea Terraform</p>`}
+      <ul>${n.archivos.map((f) => `<li><code>${esc(f)}</code></li>`).join("")}</ul>
+      <h3>ADR</h3>${listaAdr(n.adr)}`;
+    if (sa) h += `<h3>Corre como <code>${esc(sa.titulo)}</code></h3>${listaPermisos(sa.permisos)}`;
+    if (n.cuenta_texto) h += `<h3>Corre como</h3><p>${fmt(n.cuenta_texto)}</p>`;
+    if (n.permisos.length) h += `<h3>${n.cat === "seguridad" ? "Permisos" : n.cat === "persona" ? "Permisos" : "Quién tiene acceso / permisos propios"}</h3>${listaPermisos(n.permisos)}`;
+    if (n.cat === "seguridad" && n.id.startsWith("sa_")) {
+      const usan = A.nodos.filter((x) => x.cuenta === n.id).map((x) => x.titulo);
+      if (usan.length) h += `<h3>La usa</h3><p>${usan.map((u) => `<code>${esc(u)}</code>`).join(", ")}</p>`;
+    }
+  }
+  $("#panel").innerHTML = h;
+}
+function seleccionar(id) {
+  for (const g of Object.values(gNodo)) g.classList.remove("seleccionado");
+  seleccion = id;
+  if (!id.startsWith("paso:") && gNodo[id]) gNodo[id].classList.add("seleccionado");
+  pintar(); mostrarTab("pieza");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Controles
+// ---------------------------------------------------------------------------------------------
+const sel = $("#escenario");
+for (const [id, sc] of Object.entries(ESCENARIOS)) { const o = document.createElement("option"); o.value = id; o.textContent = sc.titulo; sel.appendChild(o); }
+sel.onchange = () => cargar(sel.value);
+function playPausa() {
+  if (idx >= beats.length) { cargar(esc_); jugando = true; }
+  else jugando = !jugando;
+  ultimo = performance.now(); botones();
+}
+$("#b-play").onclick = playPausa;
+$("#b-paso").onclick = () => { jugando = false; avanzarUno(); botones(); };
+$("#b-reset").onclick = () => cargar(esc_);
+$("#vel").onchange = (e) => { vel = Number(e.target.value); };
+$("#seguir").onchange = (e) => { if (e.target.checked) { camara = null; if (idx < beats.length) moverCamara(beats[idx]); else { camara = "todo"; irA(TODO); } } };
+const TEMAS = ["sistema", "claro", "oscuro"];
+$("#b-tema").onclick = () => {
+  const actual = document.documentElement.dataset.tema || "sistema";
+  const sig = TEMAS[(TEMAS.indexOf(actual) + 1) % TEMAS.length];
+  if (sig === "sistema") delete document.documentElement.dataset.tema; else document.documentElement.dataset.tema = sig;
+  $("#b-tema").textContent = `◐ ${sig}`;
+};
+document.addEventListener("keydown", (ev) => {
+  if (ev.target.matches("select, input")) return;
+  if (ev.target.closest && ev.target.closest("[data-id]") && (ev.key === "Enter" || ev.key === " ")) return;
+  if (ev.key === " ") { ev.preventDefault(); playPausa(); }
+  else if (ev.key === "ArrowRight") { jugando = false; avanzarUno(); botones(); }
+  else if (ev.key === "r" || ev.key === "R") cargar(esc_);
+  else if (ev.key === "+" || ev.key === "=") $("#z-mas").click();
+  else if (ev.key === "-") $("#z-menos").click();
+  else if (ev.key === "0") $("#z-fit").click();
+});
+
+recalcularFit();
+vista = marcoConAspecto(TODO); aplicarVista();
+// Atajo por URL, para presentar o probar: pipeline.html#escenario=falla&play&vel=4&tema=claro&zoom=job
+const q = new URLSearchParams(location.hash.slice(1));
+if (TEMAS.includes(q.get("tema")) && q.get("tema") !== "sistema") { document.documentElement.dataset.tema = q.get("tema"); $("#b-tema").textContent = `◐ ${q.get("tema")}`; }
+if (q.get("vel")) { vel = Number(q.get("vel")) || 1; $("#vel").value = String(vel); }
+const inicial = ESCENARIOS[q.get("escenario")] ? q.get("escenario") : "normal";
+sel.value = inicial; cargar(inicial);
+if (q.has("play")) { jugando = true; botones(); }
+if (q.has("instantaneo")) { while (idx < beats.length) avanzarUno(); botones(); } // para probar el motor sin esperar
+if (q.get("zoom") === "job") { $("#seguir").checked = false; camara = null; irA(MARCO_JOB, false); }
+requestAnimationFrame(cuadro);
+</script>
+</body>
+</html>

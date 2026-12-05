@@ -2,6 +2,8 @@
 
 Cómo está armado el pipeline de la Segunda Competencia y por qué. Las decisiones, una por archivo, están en [docs/adr/](adr/README.md); el diseño completo, en [la spec](superpowers/specs/2026-11-26-pipeline-arquitectura-design.md); cómo operarlo, en [OPERACION.md](OPERACION.md).
 
+**Simulación animada:** [simulacion/pipeline.html](simulacion/pipeline.html) muestra un mes recorriendo estas piezas, con zoom, una ficha por pieza y escenarios (mes normal, archivo ignorado, mes duplicado, falla y reproceso, maduración de la clase). Se abre con doble clic, sin red. Si cambiás la arquitectura, actualizala en el mismo commit (HANDOFF §6.9).
+
 ## 1. La idea en una línea
 
 Subir `input/<yyyymm>.csv` a un bucket alcanza: un evento dispara un job que procesa el mes de punta a punta y deja `output/churn_<yyyymm>.csv` y el reporte actualizado, en menos de 5 minutos por mes (ADR 0005). Todo lo pesado (entrenar) va aparte, en la fábrica.

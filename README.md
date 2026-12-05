@@ -5,7 +5,7 @@ Repo del equipo para la Segunda Competencia de Data Mining en Economía y Finanz
 - **Pipeline productivo.** Una fábrica de modelos que entrena offline en Google Cloud y un pipeline de producción que procesa cada mes nuevo (`input/<yyyymm>.csv` → `output/churn_<yyyymm>.csv` + reporte) en menos de 5 minutos por mes.
 - **Experimento Colaborativo.** ¿Las features supervisadas sacadas de un Random Forest mejoran al LightGBM baseline?
 
-**Estado:** el pipeline de producción corre local de punta a punta (parte 1). La nube (Terraform, eventos) es la parte 2. Arquitectura con diagramas: [docs/arquitectura.md](docs/arquitectura.md); decisiones: [docs/adr/](docs/adr/README.md); operación en la nube: [docs/OPERACION.md](docs/OPERACION.md). Estado detallado: [HANDOFF.md](HANDOFF.md).
+**Estado:** el pipeline de producción corre local de punta a punta (parte 1). La nube (Terraform, eventos) es la parte 2. Arquitectura con diagramas: [docs/arquitectura.md](docs/arquitectura.md); simulación animada (se abre con doble clic): [docs/simulacion/pipeline.html](docs/simulacion/pipeline.html); decisiones: [docs/adr/](docs/adr/README.md); operación en la nube: [docs/OPERACION.md](docs/OPERACION.md). Estado detallado: [HANDOFF.md](HANDOFF.md).
 
 ## Estructura
 

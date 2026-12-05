@@ -8,6 +8,7 @@ Repo del equipo para DMEyF 2026 (UBA): el pipeline productivo de la Segunda Comp
 
 **Decisiones de arquitectura: `docs/adr/`.** Antes de diseñar o cambiar el pipeline, leé los ADR vigentes (índice en `docs/adr/README.md`). Toda decisión técnica nueva que cambie cómo se construye u opera el pipeline se escribe como un ADR nuevo (Contexto, Decisión, Alternativas, Consecuencias) y se suma al índice. Los ADR no se reescriben: si una decisión cambia, el ADR nuevo reemplaza al viejo y el viejo pasa a `Reemplazado por NNNN`. Las decisiones las aprueba el alumno antes de que se marquen como `Aceptado`.
 
+**Simulación de la arquitectura: `docs/simulacion/pipeline.html`.** Es parte de la documentación de la arquitectura y se mantiene al día como `docs/arquitectura.md`. En el mismo commit que cambia la infraestructura (Terraform), los pasos del job (`PASOS` en `pipeline/produccion.py`), un ADR (uno nuevo o un cambio de estado) o los tiempos medidos, se actualizan sus bloques JSON (`arquitectura` y `tiempos`, al principio del archivo). `tests/test_simulacion.py` la compara con Terraform, con `PASOS` y con el índice de ADR: si falla, se arregla la simulación, no el test. Los escenarios animados (el JS) se revisan a mano cuando cambia el flujo de un mes.
 
 Idioma: español rioplatense; los términos técnicos quedan en inglés.
 

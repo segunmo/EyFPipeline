@@ -7,6 +7,7 @@ Backlog para los agentes (o integrantes) que siguen. Cada tarea se puede tomar s
 2. Marcá la tarea `en curso` en la tabla de abajo, con la fecha.
 3. Si la tarea cambia cómo se construye u opera el pipeline, la decisión va en un ADR nuevo (`Propuesto`) y la aprueba el alumno antes de implementarla.
 4. Al terminar: la tarea pasa a `hecha`, se agrega una fila en la §12 "Estado" del `HANDOFF.md` y se anota lo aprendido en la tarea misma (sección "Notas al cerrar").
+5. Si la tarea cambió la arquitectura (Terraform, pasos del job, ADR) o midió tiempos nuevos, se actualiza la simulación `docs/simulacion/pipeline.html` en el mismo commit (HANDOFF §6.9). `tests/test_simulacion.py` tiene que quedar en verde.
 
 Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada, todavía con el baseline v1).
 
@@ -14,7 +15,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 
 | # | Tarea | Depende de | Estado |
 |---|---|---|---|
-| T1 | Simulación animada de la arquitectura (HTML) | — (se actualiza al cerrar T3) | pendiente |
+| T1 | Simulación animada de la arquitectura (HTML) | — (se actualiza al cerrar T3) | hecha (2026-12-05) |
 | T2 | Pasar producción al baseline nuevo del equipo (`experimentos/base/`) | — | pendiente |
 | T3 | Capacidad de cómputo: ¿alcanza un Cloud Run Job de 8 vCPU? | mediciones de T2 | pendiente |
 | T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | pendiente |
@@ -63,6 +64,15 @@ Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T
 
 **Al cerrar T3:** si la arquitectura cambia (más jobs, una VM), actualizar la simulación.
 
+### Notas al cerrar (2026-12-05)
+
+- **Dónde quedó:** `docs/simulacion/pipeline.html`, linkeada desde `README.md` y `docs/arquitectura.md`.
+- **Cómo está armada:** todo sale de dos bloques JSON al principio del archivo. `arquitectura` tiene los nodos (con recurso, direcciones de Terraform, archivos, ADR, cuenta y permisos), las aristas, los 12 pasos y el índice de ADR con su estado. `tiempos` tiene los segundos por paso y los límites. El JS dibuja el SVG y corre los escenarios como una lista de "beats" (mover el token, correr un paso, una nota).
+- **Chequeo cruzado:** no es manual; lo hace `tests/test_simulacion.py`. Controla que (1) cada `resource` de `infra/terraform/{main,bootstrap}` aparezca en un nodo o en un permiso y que la simulación no nombre recursos que no existen; (2) los nombres visibles (`meses-nuevos`, `mes-nuevo`, `despachar-mes`, `produccion`, `pipeline`, `eyf-pipeline`, `sa-*`) estén en la infra; (3) los archivos citados existan; (4) los pasos sean `reclamar` + `PASOS` + `cerrar`, en orden; (5) el índice de ADR y sus estados coincidan con `docs/adr/README.md`; (6) CPU, memoria y timeout del job coincidan con Terraform; (7) no haya cuentas de facturación ni los valores reales de `terraform.tfvars`. Se probó que falla quitando un recurso y cambiando el estado de un ADR.
+- **Lo que no es Terraform y se muestra igual:** Cloud Build (`cloudbuild.yaml` + `sa-build`), Cloud Batch (`infra/batch/entrenar.json.tpl`, lo crea `make entrenar`) y el agente de servicio de GCS. En la ficha dice "no lo crea Terraform".
+- **Tiempos:** son el promedio local de 202001–06 con el baseline v1 (`work/local/datos/corridas/`). `reclamar`, `cerrar` y las tres latencias de la nube (notificación, Eventarc + workflow, arranque del job) son **estimadas** y en el Gantt aparecen rayadas. T3 tiene que reemplazarlas con mediciones de Cloud Run.
+- **Verificado en Chrome headless:** los 5 escenarios corren completos sin errores de JS (modo `#…&instantaneo`), con capturas en tema claro, oscuro y con zoom sobre el job. **No se probó en Safari:** falta abrirlo una vez a mano. Usa `color-mix()` y `auto-start-reverse`, que piden Safari ≥ 16.2.
+- **Pendientes para T4a:** cuando el ADR nuevo reemplace al 0005, hay que cambiar `limites_s.objetivo_vigente` y `limite_vigente_adr` en el bloque `tiempos`. El test obliga a actualizar el estado del 0005 en el índice de la simulación, pero no el límite.
 
 ---
 
@@ -156,7 +166,7 @@ Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T
    - Objetivo: ~10–12 min de trabajo útil por mes, con margen hasta 15 para la latencia de Eventarc, el cold start y la variabilidad.
    - En qué se gasta el tiempo extra (Q1, Q5 decididas): primero la inferencia que haga falta; con lo que sobre, el reentreno de T5. Optuna nunca. Rellenar con esperas no cuenta.
    - Timeout del job: hoy 1.800 s. Mantenerlo como red de seguridad o bajarlo; discutirlo en el ADR.
-2. **Código**: el umbral sale de configuración, no escrito a mano.
+2. **Código**: el umbral sale de configuración, no escrito a mano. También la simulación: `limites_s.objetivo_vigente` y `limite_vigente_adr` en el bloque `tiempos` de `docs/simulacion/pipeline.html`.
    - `pipeline/reporte.py` (`LIMITE_SEGUNDOS = 300`, alerta `SUPERA 5 MIN`).
    - Comentarios en `pipeline/produccion.py` (líneas ~234, 239) y `pipeline/estrategias/promedio_lgbm.py` (~33).
    - `infra/terraform/main/job.tf` (comentario del timeout).
