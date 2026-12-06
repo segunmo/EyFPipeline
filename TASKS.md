@@ -18,7 +18,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T1 | Simulación animada de la arquitectura (HTML) | — (se actualiza al cerrar T3) | hecha (2026-12-05) |
 | T2 | Pasar producción al baseline nuevo del equipo (`experimentos/base/`) | — | hecha (2026-12-05, ADR 0019); pasos 7–8 diferidos |
 | T3 | Capacidad de cómputo: ¿alcanza un Cloud Run Job de 8 vCPU? | mediciones de T2 | hecha (2026-12-05, ADR 0020 y 0021) |
-| T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | T4a hecha (2026-12-05, ADR 0018); T4b pendiente |
+| T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | hecha (T4a 2026-12-05, ADR 0018; T4b 2026-12-06) |
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
@@ -229,6 +229,12 @@ Actualizar todo lo que dice "5 min" o describe la operación:
 - `README.md` (líneas 5 y 47), `docs/arquitectura.md` (líneas 7 y 160) y `docs/OPERACION.md`: §3 (la línea "tardó más de 5 min") y §4 "La clase, paso a paso" con los tiempos reales medidos en T3.
 - HANDOFF §5 ya dice 15 min; revisar §7 y la §12.
 - En `OPERACION.md`, sumar un guion para la clase con los 3 meses: qué mirar mientras corre, qué hacer si un mes pasa de 12 min, y cuándo subir el siguiente (después del `ok` del anterior, porque hay chequeo de secuencia).
+
+#### Notas al cerrar T4b (2026-12-06)
+
+- `docs/OPERACION.md`: §3 explica el presupuesto (`SIN MARGEN` / `SUPERA 15 MIN`, columna `uso`) y qué hacer con huellas distintas entre plataformas (ADR 0021). §4 tiene la tabla de tiempos medidos en Cloud Run (3,5–5 min por mes) y el guion de la clase: qué revisar el día anterior (incluido el corte de Q3), qué hacer por cada mes (subir el siguiente recién con el `ok`) y qué hacer si un mes se complica.
+- `README.md` y `docs/arquitectura.md`: sin el límite de 5 min, con el presupuesto de 15 y los tiempos medidos.
+- La búsqueda de "5 min" en el código y en las docs propias solo encuentra el nombre del archivo del ADR 0005, que es histórico.
 
 **Criterios de aceptación.**
 - `grep -rn "5 min"` sobre código y docs propios (sin `docs/catedra/`) no devuelve restos del límite viejo.

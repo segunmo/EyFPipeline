@@ -49,12 +49,35 @@ Crean, cambian o borran cosas en el proyecto:
 - **El mes quedó `en_curso` y no avanza** (el job murió por timeout, memoria o un kill). `make reprocesar-nube MES=<m>`.
 - **Subí un archivo con otro nombre** (`notas.txt`, `202007 (1).csv`). El workflow lo ignora y lo deja en su log. No corre nada.
 - **Subí dos veces el mismo mes.** El segundo job ve el ledger y termina sin hacer nada (ADR 0004). Si el archivo nuevo es una corrección, `make reprocesar-nube`.
-- **Un mes tardó más de 5 min.** El reporte lo marca `SUPERA 5 MIN`. En "Segundos por paso" se ve cuál fue el paso lento.
+- **Un mes tardó demasiado.** El presupuesto es de 15 min desde la subida, y el trabajo planificado tiene que terminar en 12 (ADR 0018; los umbrales están en `pipeline/produccion.yaml`, sección `tiempo`). El reporte marca `SIN MARGEN` arriba de 12 min y `SUPERA 15 MIN` arriba de 15, y la columna `uso` muestra, por ejemplo, "4:57 de 15:00". En "Segundos por paso" se ve cuál fue el paso lento: hoy los que pesan son `features` y `puntuar`. Un mes reprocesado mide solo el job, no la espera desde la subida original.
+- **Dos corridas dan huellas distintas.** Comparalas dentro de la misma plataforma: la nube (linux/amd64) y una Mac (arm64) difieren un poco en `hist_pendiente`, y eso es esperado (ADR 0021). `metricas/huellas_fe/foto_mes=<m>.json` tiene el sha256 de cada columna de las features y dice en cuáles está la diferencia.
 
 ## 4. La clase, paso a paso
 
-1. Antes: `make estado-nube` muestra 202001–202006 `ok`, y `make tablero-nube` abre el reporte.
-2. El tutor pasa `202007.csv` → `make subir MES=202007 ARCHIVO=<ruta>`.
-3. Mientras corre, unos 3 min: `make logs MES=202007` o la consola de Cloud Run → Jobs → produccion.
-4. `make estado-nube` → `202007 ok`, y `make tablero-nube` para mostrar el reporte.
-5. Lo mismo con 202008 y 202009.
+**Tiempos esperados** (medidos en Cloud Run el 2026-12-05, `make simular-nube` 202001–06, ADR 0020):
+
+| Tramo | Cuánto | Comentario |
+|---|---|---|
+| Espera: subida → arranque del job | 30 s – 2,5 min | Eventarc + workflow + arranque del contenedor. Varía mucho de un mes a otro |
+| `features` | 1 – 2 min | crece ~10 s por cada mes de historia (todos los meses desde 201901) |
+| `puntuar` | ~1 min | los 9 LightGBM de `base_lgbm@v1` |
+| Resto de los pasos | ~20 s | |
+| **Total por mes** | **3,5 – 5 min** (estimado 5–6 min en 202009) | el margen es de 12 min y el límite, de 15 |
+
+**Antes de la clase (el día anterior):**
+1. El corte de envíos tiene que estar definido (Q3 de `TASKS.md`). Si sigue el provisorio, el reporte lo muestra en el recuadro `PENDIENTE`.
+2. Cada cambio de código o de `produccion.yaml` está desplegado: `make imagen`.
+3. `make estado-nube` muestra 202001–202006 `ok`. Si falta alguno, 202007 no puede entrar: `validar_entrada` exige que cada mes siga al último `ok`.
+4. `make tablero-nube` abre el reporte sin errores.
+
+**Durante la clase, por cada mes (202007, después 202008, después 202009):**
+1. El tutor pasa el archivo → `make subir MES=202007 ARCHIVO=<ruta>`. El reloj de 15 min arranca ahí.
+2. Entre 30 s y 2,5 min después arranca el job. Se sigue con `make logs MES=202007` o en la consola: Cloud Run → Jobs → produccion. Cada paso deja una línea `[202007] <paso> <segundos>s`.
+3. Al minuto ~5: `make estado-nube` tiene que decir `202007 ok`. Mostrar `make tablero-nube`: la salida está en `gs://<prefijo>-salidas/output/churn_202007.csv`.
+4. **Recién con el `ok`** se sube el mes siguiente. Si se sube antes, el job del mes siguiente falla en `validar_entrada` (todavía no hay un `ok` del mes anterior) y después hay que reprocesarlo.
+
+**Si un mes se complica:**
+- **Va por el minuto 10 y no terminó:** `make logs MES=<m>` dice en qué paso está. Si está en `features` o `puntuar`, esperar: el timeout del job es de 30 min (red de seguridad, ADR 0018).
+- **Quedó `fallido`:** `make estado-nube` dice el paso y el error. Si es de datos (un archivo raro que `reparar` no cubre), se corrige, `make imagen` y `make reprocesar-nube MES=<m>`. El tiempo del reproceso mide solo el job: la demora cuenta igual para la consigna, así que conviene avisarle al tutor.
+- **El job no arrancó a los 3 min:** en la consola, Workflows → despachar-mes muestra si el evento llegó. Si el nombre del archivo no era `input/<yyyymm>.csv`, el workflow lo ignoró: volver a subirlo con `make subir`, que siempre pone el nombre correcto.
+- **Resultados con clase:** al procesar 202009, el reporte ya muestra la ganancia real de 202007 (la clase madura dos meses después).

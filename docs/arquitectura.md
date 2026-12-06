@@ -6,7 +6,7 @@ Cómo está armado el pipeline de la Segunda Competencia y por qué. Las decisio
 
 ## 1. La idea en una línea
 
-Subir `input/<yyyymm>.csv` a un bucket alcanza: un evento dispara un job que procesa el mes de punta a punta y deja `output/churn_<yyyymm>.csv` y el reporte actualizado, en menos de 5 minutos por mes (ADR 0005). Todo lo pesado (entrenar) va aparte, en la fábrica.
+Subir `input/<yyyymm>.csv` a un bucket alcanza: un evento dispara un job que procesa el mes de punta a punta y deja `output/churn_<yyyymm>.csv` y el reporte actualizado, dentro de 15 min por mes desde la subida, con el trabajo planificado en 12 (ADR 0018). Medido en Cloud Run: 3,5–5 min por mes (ADR 0020). Todo lo pesado (entrenar) va aparte, en la fábrica.
 
 ## 2. Vista general
 
@@ -159,7 +159,7 @@ flowchart LR
         CAT["catalogo.py"]
         ALM["almacen.py<br/>local | gs://"]
     end
-    subgraph prod["pipeline/ · producción<br/>&lt; 5 min por mes"]
+    subgraph prod["pipeline/ · producción<br/>≤ 15 min por mes"]
         P["produccion.py"]
         E["estrategias/ + produccion.yaml"]
     end

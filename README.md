@@ -2,7 +2,7 @@
 
 Repo del equipo para la Segunda Competencia de Data Mining en Economía y Finanzas (DMEyF 2026, UBA). Tiene dos partes:
 
-- **Pipeline productivo.** Una fábrica de modelos que entrena offline en Google Cloud y un pipeline de producción que procesa cada mes nuevo (`input/<yyyymm>.csv` → `output/churn_<yyyymm>.csv` + reporte) en menos de 5 minutos por mes.
+- **Pipeline productivo.** Una fábrica de modelos que entrena offline en Google Cloud y un pipeline de producción que procesa cada mes nuevo (`input/<yyyymm>.csv` → `output/churn_<yyyymm>.csv` + reporte) dentro de 15 minutos por mes (medido en la nube: 3,5–5 min).
 - **Experimento Colaborativo.** ¿Las features supervisadas sacadas de un Random Forest mejoran al LightGBM baseline?
 
 **Estado:** el pipeline de producción corre local de punta a punta (parte 1). La nube (Terraform, eventos) es la parte 2. Arquitectura con diagramas: [docs/arquitectura.md](docs/arquitectura.md); simulación animada (se abre con doble clic): [docs/simulacion/pipeline.html](docs/simulacion/pipeline.html); decisiones: [docs/adr/](docs/adr/README.md); operación en la nube: [docs/OPERACION.md](docs/OPERACION.md). Estado detallado: [HANDOFF.md](HANDOFF.md).
@@ -37,13 +37,13 @@ En orden:
 | `make test` | tests rápidos, sin datos | ~20 s |
 | `make sembrar` | historia 2019 en `work/local/datos` + `work/simulacion/input/202001..06.csv` | ~1 min |
 | `make publicar-base` | los 9 LightGBM de `experimentos/base/` al catálogo (`base_lgbm@v1`), verificando sus sha256 y sus features | segundos |
-| `make simular` | procesa 202001 → 202006 de a uno | ~3 min por mes |
+| `make simular` | procesa 202001 → 202006 de a uno | 2–3,5 min por mes (M4; crece con la historia) |
 | `make estado` | qué meses están `ok`, `fallido` o en curso, y cuánto tardaron | — |
 | `make tablero` | abre `work/local/salidas/reporte/index.html` | — |
-| `make reprocesar MES=202003` | libera el ledger del mes y lo vuelve a correr | ~3 min |
+| `make reprocesar MES=202003` | libera el ledger del mes y lo vuelve a correr | 2–3,5 min |
 | `make reset` | vuelve a 2019 (borra todo lo de 2020; no toca modelos) | segundos |
 
-Qué mirar: la salida de cada mes está en `work/local/salidas/output/churn_<yyyymm>.csv` (`numero_de_cliente, probabilidad, enviar, estrategia, ranking`). En el reporte, "Operación" marca los meses que pasaron de 5 min, "Datos" muestra lo que arregló `reparar` y el drift, y "Resultados con clase" muestra la ganancia real de cada estrategia cuando la clase ya maduró, dos meses después.
+Qué mirar: la salida de cada mes está en `work/local/salidas/output/churn_<yyyymm>.csv` (`numero_de_cliente, probabilidad, enviar, estrategia, ranking`). En el reporte, "Operación" muestra cuánto del presupuesto de 15 min usó cada mes y marca `SIN MARGEN` (más de 12 min) o `SUPERA 15 MIN`; arriba de todo, un recuadro `PENDIENTE` muestra lo que falta decidir (hoy, el corte de envíos); "Datos" muestra lo que arregló `reparar` y el drift, y "Resultados con clase" muestra la ganancia real de cada estrategia cuando la clase ya maduró, dos meses después.
 
 Para correr un mes a mano: `.venv/bin/python -m pipeline.produccion 202001`. El archivo tiene que estar en `work/local/entrada/input/202001.csv`. Cada mes se procesa una sola vez: si ya está `ok`, no hace nada.
 
