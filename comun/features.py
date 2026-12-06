@@ -23,7 +23,10 @@ si falta un mes del medio: los hist_* saldrían distintos sin avisar.
 Qué NO se porta: la auditoría y las exportaciones del original (integridad.json, CSV, PKL) y el
 manejo de la clase (producción no la tiene).
 """
+import hashlib
+
 import duckdb
+import numpy as np
 import pandas as pd
 
 from comun import config
@@ -292,3 +295,14 @@ def calcular_features(con: duckdb.DuckDBPyConnection, tabla: str, meses: list[in
     if df.duplicated(list(KEYS)).any():
         raise ValueError('clave (numero_de_cliente, foto_mes) duplicada en la historia')
     return df
+
+
+def huellas_columnas(df: pd.DataFrame) -> dict[str, str]:
+    """sha256 de cada columna, como float64 (los NaN, todos iguales). Dos corridas con el mismo
+    FE y los mismos datos tienen que dar las mismas huellas: si una difiere, ahí está la diferencia."""
+    huellas = {}
+    for c in df.columns:
+        x = np.array(df[c].to_numpy(dtype="float64", na_value=np.nan))  # copia: se modifica abajo
+        x[np.isnan(x)] = np.nan  # un solo patrón de bits para NaN
+        huellas[c] = hashlib.sha256(x.tobytes()).hexdigest()
+    return huellas

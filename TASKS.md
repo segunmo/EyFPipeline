@@ -17,7 +17,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 |---|---|---|---|
 | T1 | Simulación animada de la arquitectura (HTML) | — (se actualiza al cerrar T3) | hecha (2026-12-05) |
 | T2 | Pasar producción al baseline nuevo del equipo (`experimentos/base/`) | — | hecha (2026-12-05, ADR 0019); pasos 7–8 diferidos |
-| T3 | Capacidad de cómputo: ¿alcanza un Cloud Run Job de 8 vCPU? | mediciones de T2 | pendiente |
+| T3 | Capacidad de cómputo: ¿alcanza un Cloud Run Job de 8 vCPU? | mediciones de T2 | hecha (2026-12-05, ADR 0020 y 0021) |
 | T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | T4a hecha (2026-12-05, ADR 0018); T4b pendiente |
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente |
 
@@ -145,6 +145,24 @@ Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T
 - Medido en local (M4) con el baseline v1: 143–187 s por mes; puntuar (7 predicciones LightGBM de 2.689 árboles, en paralelo) es ~140 s. **En Cloud Run todavía no se midió un mes real** (la corrida 202001–06 en la nube está pendiente).
 - El v2 cambia el perfil: menos árboles por modelo (9 × 1.067 = 9.603, contra 7 × 2.689 = 18.823 hoy), pero el doble de columnas y un FE con `hist_*` sobre toda la historia. Puede que el cuello pase de puntuar al FE, y la memoria preocupa más que la CPU.
 
+### Medido en la nube (2026-12-05, FE v2, `make simular-nube` 202001–06)
+
+Primero se hizo `make imagen`, `make publicar-base-nube` y `reset-nube`, con el OK del alumno. No hizo falta destruir ni volver a sembrar: la historia 2019 no depende del FE.
+
+| Mes | Espera (subida → job) | Job | `features` | `puntuar` | Total real |
+|---|---|---|---|---|---|
+| 202001 | 144 s | 158 s | 74 s | 63 s | ~302 s (registró 158: bug 1) |
+| 202002 | 101 s | 126 s | 65 s | 44 s | 227 s |
+| 202003 | 132 s | 134 s | 69 s | 44 s | ~266 s (registró 134: bug 1) |
+| 202004 | 31 s | 207 s | 110 s | 68 s | 237 s |
+| 202005 | 53 s | 225 s | 124 s | 70 s | 278 s |
+| 202006 | 37 s | 160 s | 87 s | 46 s | 197 s |
+
+- El trabajo del job en Cloud Run (8 vCPU) es parecido al de la M4. Los meses quedan entre 3,3 y 5 min, contra un margen de 12.
+- **La espera** (Eventarc + workflow + arranque del job) varía entre 31 y 144 s, no los ~30 s estimados.
+- **Bug 1, total subestimado:** `MAX_ESPERA_EVENTO = 120` supone que una espera de más de 120 s no viene de una subida (sería un reproceso), y entonces la descarta. Con las latencias reales, eso falla. Arreglo: que el job sepa si lo lanzó el workflow (un argumento que le pasa el workflow), en vez de adivinarlo.
+- **Problema 2, determinismo entre máquinas:** los `churn_<m>.csv` de la nube y de la M4 tienen huellas distintas. En 202006 la probabilidad difiere hasta en 0,0075 y 6 clientes cambian `enviar`. En la misma máquina sí es determinista (dos corridas locales dieron huellas idénticas). Se sospecha del orden de las sumas de DuckDB en los `hist_*`, que depende de los hilos y de la arquitectura.
+
 ### Pasos
 
 1. **Medir antes de decidir.** Con la imagen de T2 en la nube: `make simular-nube` 202001–06. Juntar de `corridas/` los tiempos por paso y, de Cloud Monitoring, la CPU y la memoria del job. Medir también la latencia de punta a punta: desde que se crea el objeto hasta el arranque del job (Eventarc + workflow + cold start + bajada de la imagen).
@@ -158,8 +176,18 @@ Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T
 | **D. VM de Compute Engine más grande** (por ejemplo 32–64 vCPU, 128+ GiB), prendida por el workflow o encendida durante la clase | Sin tope de 8 vCPU; disco real; se parece al "en una laptop" de la consigna | Arranque de 1–2 min si se prende por mes; si queda prendida, costo y riesgo de olvidarla; hay que operar la VM (imagen, startup script, apagado) |
 | **E. Cloud Batch también para producción** | Ya se usa en la fábrica, con la misma imagen | Aprovisiona en minutos (pesa contra los 15); spot no sirve para producción |
 
+2b. **Si el FE se come el margen: estado incremental de los `hist_*`** (charlado con el alumno el 2026-12-05). Guardar el FE ya calculado no alcanza: max y min se pueden actualizar con el mes nuevo, pero la media y la pendiente necesitan la cantidad y las sumas, que no están entre las 1.514 columnas. La alternativa es guardar por cliente y variable un estado (n, Σx, Σt, Σx·t, Σt², max, min) y actualizarlo de a un mes: el FE pasaría de ~90–230 s (creciendo) a ~10 s fijos. Costos: test de paridad contra el cálculo completo (hay diferencias de redondeo de ~1e-10); reconstruir el estado si se reprocesa un mes del medio o cambia `reparar`; invalidarlo si cambia `FE_VERSION`. El crudo sigue siendo la fuente de verdad. Va en un ADR aparte, solo si la medición lo pide (o si T5 necesita esos minutos).
 3. **Criterio**: ¿cuánto entra en el presupuesto de T4 (por ejemplo, ≤ 12 min con margen hasta 15) con la estrategia más pesada que se quiera correr? Si la opción A entra con margen, se queda; la simplicidad pesa en la nota de industrialización y en el examen.
 4. **ADR nuevo** con la decisión, que modifica 0001 si cambia la infraestructura. Si se cambia algo, Terraform + `docs/OPERACION.md` + `docs/arquitectura.md` + T1.
+
+### Notas al cerrar (2026-12-05)
+
+- **ADR 0020 aceptado:** producción se queda en un Cloud Run Job de 8 vCPU y 32 GiB, sin cambios en Terraform. El peor mes medido usó ~5 min de los 12 de margen; el pico de memoria es de ~9 GB.
+- **Bug 1 arreglado:** el workflow pasa `--evento` (`despachar_mes.yaml`, aplicado con OK: 0/2/0) y `procesar_mes(..., desde_evento)` decide con eso si la espera cuenta. Se borró `MAX_ESPERA_EVENTO`. La simulación local cuenta la espera; `reprocesar`, no. Tests nuevos en `test_produccion.py` y `test_punta_a_punta.py`. **Falta verlo en la nube** con un mes disparado por el workflow: en la próxima `make simular-nube` (después de un `reset-nube`).
+- **Problema 2, diagnosticado (ADR 0021 aceptado):** la historia reparada es idéntica en la nube y en local; las huellas del FE por columna (nuevas, en `metricas/huellas_fe/`) muestran que difieren solo 166 `hist_pendiente`. Es ruido de `REGR_SLOPE` (63.652 valores con 0 < |x| < 1e-9 en 202006) que depende de la arquitectura, y LightGBM lo separa de 0 (su umbral de cero es 1e-35). La plataforma de referencia es linux/amd64; las huellas se comparan dentro de una misma plataforma; el FE no se toca.
+- **No se averigua** la CPU ni la versión de DuckDB con las que Pedro calculó el FE: el alumno decidió el 2026-12-06 que alcanza con que ande.
+- **Para T5:** si se reentrenan los modelos, evaluar llevar a 0 las pendientes con |x| < 1e-9 (ADR 0021, alternativas). Los backtests se corren en la plataforma de referencia.
+- Imagen nueva construida y 202006 reprocesado en la nube con OK del alumno: quedó `ok`, con las huellas del FE escritas.
 
 **Criterios de aceptación.**
 - Tabla de tiempos y memoria por paso, medida en la nube, en el ADR.
@@ -222,7 +250,8 @@ Actualizar todo lo que dice "5 min" o describe la operación:
 3. **Receta fija desde configuración.** Hiperparámetros y rondas del trial 7 (o del reentreno de T2), una ventana de N meses maduros (N fijado con 2019), semillas desde la config, `deterministic=True` + `force_row_wise=True`. Sin Optuna. Probablemente 1 semilla, o menos rondas o meses: lo dice T3 (Pedro tardó ~10 min por semilla con 8 meses y 1.067 rondas).
 4. **Catálogo.** El modelo nuevo se publica como una versión nueva (por ejemplo `base_v2_reentreno@<m>`), con manifiesto, SHA-256, meses usados y `fe_version`. La estrategia que lo usa toma la última versión publicada **antes** del mes que puntúa.
 5. **Campeona.** El reentreno entra como estrategia de comparación en el reporte. Solo puede ser campeona si un backtest en 2019 lo justifica, decidido antes de la clase. Backtest: simular en 2019 el reentreno mes a mes (por ejemplo, entrenar hasta 201908 y predecir 201910, contra el modelo fijo) con el mismo código.
-6. **Permisos.** Hoy `sa-produccion` solo **lee** el bucket de modelos (ADR 0006, bucket protegido). Para publicar, o se le da escritura en un prefijo propio (`reentrenos/`) o el modelo vive en el bucket de datos. Esto va al ADR.
+6. **Cache de features** (charlado con el alumno el 2026-12-05). El reentreno necesita las features de muchos meses pasados, y recalcularlas dentro de la ventana no da. Producción puede guardar la salida del FE de cada mes en `features/fe_version=<v>/foto_mes=<m>/`, en el bucket de datos, como **cache**: se invalida si cambia `FE_VERSION` y siempre se puede reconstruir desde el crudo. Si T3 lleva al estado incremental de los `hist_*` (T3, paso 2b), se diseñan juntos.
+7. **Permisos.** Hoy `sa-produccion` solo **lee** el bucket de modelos (ADR 0006, bucket protegido). Para publicar, o se le da escritura en un prefijo propio (`reentrenos/`) o el modelo vive en el bucket de datos. Esto va al ADR.
 
 **Criterios de aceptación.**
 - ADR nuevo (reentreno en producción + reescritura de la regla de meses de `CLAUDE.md`), aprobado por el alumno.

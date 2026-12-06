@@ -69,7 +69,7 @@ sequenceDiagram
     Op->>IN: gcloud storage cp 202007.csv input/
     IN-->>WF: evento (vía Pub/Sub + Eventarc)
     WF->>WF: ¿el nombre es input/AAAAMM.csv?
-    WF->>JOB: run(args = [pipeline.produccion, 202007])
+    WF->>JOB: run(args = [pipeline.produccion, 202007, --evento])
     JOB->>D: reclamar ledger/202007.json (ifGenerationMatch=0)
     alt ya existía
         JOB-->>WF: "ya procesado" / "en_curso": no hace nada

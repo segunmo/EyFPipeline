@@ -30,7 +30,7 @@ from comun import config
 from comun.almacen import Almacen, Almacenes, almacenes_desde_entorno
 from comun.catalogo import cargar_modelo
 from comun.clase import clase_ternaria
-from comun.features import calcular_features
+from comun.features import FE_VERSION, calcular_features, huellas_columnas
 from comun.meses import PRIMER_MES, sumar_meses, verificar_mes_produccion
 from pipeline import ledger
 from pipeline.config_produccion import ConfigProduccion, leer_config
@@ -130,6 +130,10 @@ def _features(ctx):
         ctx["features"] = calcular_features(con, "historia", [m])
     finally:
         con.close()
+    # Huella de cada columna: compara corridas y máquinas columna por columna (T3: la nube y la
+    # M4 dieron salidas distintas y hay que saber en qué features).
+    huellas = {"fe_version": FE_VERSION, "columnas": huellas_columnas(ctx["features"])}
+    al.datos.escribir_bytes(f"metricas/huellas_fe/foto_mes={m}.json", json.dumps(huellas).encode())
 
 
 def _drift(ctx):
@@ -249,27 +253,26 @@ PASOS = [("validar_entrada", _validar_entrada), ("reparar", _reparar),
          ("madurar", _madurar), ("reporte", _reporte)]
 
 
-# Si el job arranca más de esto después de la subida, no lo disparó la subida (es un
-# reprocesar, o se lanzó a mano): la espera no cuenta para el presupuesto del mes (ADR 0018).
-MAX_ESPERA_EVENTO = 120
-
-
 def _total(ctx) -> dict:
     """Tiempos del mes. `total` es lo que cuenta contra el presupuesto de produccion.yaml (ADR 0018).
 
     - espera: de la subida del archivo al arranque del job (evento + cola + arranque).
     - job: del arranque del job a ahora.
-    - total: espera + job cuando el job vino del evento de la subida; solo job si no (si no,
-      reprocesar un mes un día después marcaría 86.400 s).
+    - total: espera + job si el job lo lanzó la subida (`desde_evento`: el workflow pasa --evento);
+      solo job si no (reprocesar un mes un día después marcaría 86.400 s). Antes se adivinaba con
+      un umbral de 120 s de espera, pero en Cloud Run la espera real llegó a 144 s (T3).
     """
     ahora = datetime.now(timezone.utc)
     espera = (ctx["inicio_job"] - ctx["subido"]).total_seconds()
     job = (ahora - ctx["inicio_job"]).total_seconds()
-    total = job + espera if espera <= MAX_ESPERA_EVENTO else job
+    total = job + espera if ctx["desde_evento"] else job
     return {"total": round(total, 1), "espera": round(espera, 1), "job": round(job, 1)}
 
 
-def procesar_mes(mes: int, al: Almacenes, cfg: ConfigProduccion, trabajo: Path) -> dict:
+def procesar_mes(mes: int, al: Almacenes, cfg: ConfigProduccion, trabajo: Path,
+                 desde_evento: bool = False) -> dict:
+    """Procesa un mes de punta a punta. `desde_evento`: lo disparó la subida del archivo (el
+    workflow o la simulación local), así que la espera desde la subida cuenta para el total."""
     objeto = f"input/{mes}.csv"
     if not al.entrada.existe(objeto):
         raise FileNotFoundError(f"no está {objeto} en {al.entrada.raiz}")
@@ -284,7 +287,8 @@ def procesar_mes(mes: int, al: Almacenes, cfg: ConfigProduccion, trabajo: Path) 
               f"no se hace nada{consejo}", flush=True)
         return {"estado": estado}
     ctx = {"mes": mes, "al": al, "cfg": cfg, "objeto": objeto, "trabajo": Path(trabajo) / str(mes),
-           "subido": al.entrada.creado(objeto), "inicio_job": inicio_job, "segundos": {}}
+           "subido": al.entrada.creado(objeto), "inicio_job": inicio_job, "segundos": {},
+           "desde_evento": desde_evento}
     ctx["trabajo"].mkdir(parents=True, exist_ok=True)
     paso = "inicio"
     try:
@@ -308,15 +312,20 @@ def procesar_mes(mes: int, al: Almacenes, cfg: ConfigProduccion, trabajo: Path) 
 
 
 def main(argv: list[str] | None = None) -> int:
+    """`python -m pipeline.produccion <yyyymm> [--evento]`. El workflow despachar-mes pasa --evento;
+    reprocesar (gcloud run jobs execute) y las corridas a mano, no."""
     argv = sys.argv[1:] if argv is None else argv
     try:
         mes = verificar_mes_produccion(int(argv[0]))
+        if argv[1:] not in ([], ["--evento"]):
+            raise ValueError(f"argumentos de más: {argv[1:]}")
     except (IndexError, ValueError) as e:
-        print(f"uso: python -m pipeline.produccion <yyyymm> (≥ 202001): {e}", flush=True)
+        print(f"uso: python -m pipeline.produccion <yyyymm> [--evento] (≥ 202001): {e}", flush=True)
         return 2
     try:
         with tempfile.TemporaryDirectory() as trabajo:
-            procesar_mes(mes, almacenes_desde_entorno(), leer_config(), Path(trabajo))
+            procesar_mes(mes, almacenes_desde_entorno(), leer_config(), Path(trabajo),
+                         desde_evento=argv[1:] == ["--evento"])
     except Exception:
         traceback.print_exc()  # en Cloud Run el log es lo único que queda: siempre con el stack
         return 1

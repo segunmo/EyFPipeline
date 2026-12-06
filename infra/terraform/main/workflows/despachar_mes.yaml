@@ -31,7 +31,8 @@ main:
             body:
               overrides:
                 containerOverrides:
-                  - args: ["pipeline.produccion", "${mes}"]
+                  # --evento: lo lanzó la subida, así que la espera desde la subida cuenta (ADR 0018).
+                  - args: ["pipeline.produccion", "${mes}", "--evento"]
           result: ejecucion
         except:
           as: e

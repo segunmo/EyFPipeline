@@ -113,3 +113,23 @@ def test_reprocesar_no_cuenta_el_tiempo_desde_la_subida_vieja(mundo):
     resultado = _correr(mundo, 202001)[0]
     assert resultado["total"] < 300 and resultado["espera"] > 80_000
     ledger.liberar(mundo.al.datos, 202001)
+
+
+def test_desde_el_evento_la_espera_cuenta_aunque_sea_larga(mundo):
+    """Bug 1 de T3: en Cloud Run la espera llegó a 144 s y un umbral fijo (120 s) la descartaba.
+    Si el job lo lanzó el workflow (--evento), la espera cuenta siempre."""
+    import os
+    import time
+    ruta = mundo.raiz / "entrada" / "input" / "202001.csv"
+    hace_rato = time.time() - 200
+    os.utime(ruta, (hace_rato, hace_rato))
+    resultado = procesar_mes(202001, mundo.al, mundo.cfg, mundo.tmp, desde_evento=True)
+    assert resultado["espera"] >= 200 and resultado["total"] >= resultado["job"] + 200
+
+
+def test_huellas_del_fe_por_columna(mundo):
+    """Cada mes deja el sha256 de cada columna de las features: compara corridas y máquinas."""
+    _correr(mundo, 202001)
+    huellas = json.loads(mundo.al.datos.leer_bytes("metricas/huellas_fe/foto_mes=202001.json"))
+    assert len(huellas["columnas"]) == 1514 and huellas["fe_version"] == "equipo-v2"
+    assert all(len(h) == 64 for h in huellas["columnas"].values())

@@ -56,12 +56,14 @@ def esperar_ledger(datos, mes: int, intervalo: float = 10, limite: float = ESPER
         time.sleep(intervalo)
 
 
-def _procesar(al: Almacenes, mes: int) -> str:
+def _procesar(al: Almacenes, mes: int, desde_evento: bool = True) -> str:
     """Local: procesa acá mismo. Nube: el job ya lo disparó la subida; solo se espera el ledger."""
     if _es_nube(al):
         return esperar_ledger(al.datos, mes)
     with tempfile.TemporaryDirectory() as trabajo:
-        return procesar_mes(mes, al, leer_config(), Path(trabajo))["estado"]
+        # Local: la subida de recién hace las veces del evento, así que la espera cuenta (no al
+        # reprocesar, que corre mucho después de la subida).
+        return procesar_mes(mes, al, leer_config(), Path(trabajo), desde_evento=desde_evento)["estado"]
 
 
 def simular(al: Almacenes, desde: int, hasta: int, origen: Path) -> int:
@@ -118,7 +120,7 @@ def reprocesar(al: Almacenes, mes: int) -> int:
         subprocess.run(comando, check=True)
         print(f"[{mes}] estado: {ledger.leer(al.datos, mes)['estado'] if al.datos.existe(f'ledger/{mes}.json') else 'sin_registro'}")
         return 0
-    print(f"[{mes}] ledger liberado; estado: {_procesar(al, mes)}", flush=True)
+    print(f"[{mes}] ledger liberado; estado: {_procesar(al, mes, desde_evento=False)}", flush=True)
     return 0
 
 

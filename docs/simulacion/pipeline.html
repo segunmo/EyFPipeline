@@ -74,7 +74,9 @@
     "0016": {"archivo": "0016-duckdb-lee-archivos-locales.md", "titulo": "DuckDB lee archivos locales: el job baja de GCS lo que necesita", "estado": "Aceptado"},
     "0017": {"archivo": "0017-eventarc-sin-dead-letter.md", "titulo": "Eventarc maneja la suscripción: no hay tema dead-letter", "estado": "Aceptado"},
     "0018": {"archivo": "0018-tiempo-hasta-15-min-por-mes.md", "titulo": "Tiempo: hasta 15 min por mes, con 12 de trabajo planificado", "estado": "Aceptado"},
-    "0019": {"archivo": "0019-produccion-usa-el-fe-y-los-modelos-de-experimentos-base.md", "titulo": "Producción usa el FE y los modelos de experimentos/base/", "estado": "Aceptado"}
+    "0019": {"archivo": "0019-produccion-usa-el-fe-y-los-modelos-de-experimentos-base.md", "titulo": "Producción usa el FE y los modelos de experimentos/base/", "estado": "Aceptado"},
+    "0020": {"archivo": "0020-produccion-sigue-en-un-cloud-run-job-de-8-vcpu.md", "titulo": "Producción sigue en un Cloud Run Job de 8 vCPU y 32 GiB", "estado": "Aceptado"},
+    "0021": {"archivo": "0021-las-huellas-se-comparan-en-la-misma-plataforma.md", "titulo": "Las huellas se comparan dentro de la misma plataforma (referencia: linux/amd64)", "estado": "Aceptado"}
   },
   "zonas": [
     {"id": "laptop", "titulo": "Laptop de un integrante", "x": 20, "y": 120, "w": 220, "h": 190, "estilo": "afuera"},
@@ -110,7 +112,7 @@
      "cuenta": "sa_eventarc", "permisos": []},
     {"id": "workflow", "cat": "computo", "tipo": "Workflow", "titulo": "despachar-mes", "sub": "filtra y lanza el job",
      "x": 980, "y": 165, "w": 160, "h": 90, "nombre": "despachar-mes",
-     "que": "Decodifica el evento y filtra el nombre con `^input/[0-9]{6}\\.csv$`: si no cumple, loguea WARNING y termina. Si cumple, saca el mes y llama a `jobs.run` con `args = [pipeline.produccion, <mes>]`, y espera a que el job termine. Si el job falla, loguea ERROR y la ejecución queda fallida. Solo despacha: la garantía de «una sola vez» está en el job.",
+     "que": "Decodifica el evento y filtra el nombre con `^input/[0-9]{6}\\.csv$`: si no cumple, loguea WARNING y termina. Si cumple, saca el mes y llama a `jobs.run` con `args = [pipeline.produccion, <mes>, --evento]` (`--evento` le dice al job que la espera desde la subida cuenta para el total) y espera a que el job termine. Si el job falla, loguea ERROR y la ejecución queda fallida. Solo despacha: la garantía de «una sola vez» está en el job.",
      "recurso": "despachar-mes", "terraform": ["google_workflows_workflow.despachar_mes"], "archivos": ["infra/terraform/main/workflow.tf", "infra/terraform/main/workflows/despachar_mes.yaml"], "adr": ["0001"],
      "cuenta": "sa_workflow", "permisos": []},
     {"id": "job", "cat": "computo", "tipo": "Cloud Run Job", "titulo": "produccion", "sub": "python -m pipeline.produccion <mes> · 8 vCPU · 32 GiB · timeout 1800 s",
@@ -234,8 +236,8 @@
      "que": "Con el mes nuevo se conoce BAJA_1 de m−1 y la clase completa de m−2. Escribe `historia/clase` de m−2, m−1 y m.",
      "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "historia/clase/foto_mes=…/"}], "adr": ["0002"]},
     {"id": "features", "funcion": "_features", "archivo": "comun/features.py",
-     "que": "Baja toda la historia reparada, de 201901 a m, y calcula el FE del equipo (`equipo-v2`, 1.514 columnas) con DuckDB: lags, deltas, negocio, macro y los `hist_*` sobre toda la historia del cliente. Es el mismo código que usa la fábrica. Si falta un mes de la historia o el macro del mes, falla.",
-     "toca": [{"nodo": "datos", "modo": "lee", "ruta": "historia/reparado/ (201901 … m)"}], "adr": ["0009", "0016", "0019"]},
+     "que": "Baja toda la historia reparada, de 201901 a m, y calcula el FE del equipo (`equipo-v2`, 1.514 columnas) con DuckDB: lags, deltas, negocio, macro y los `hist_*` sobre toda la historia del cliente. Es el mismo código que usa la fábrica. Si falta un mes de la historia o el macro del mes, falla. Deja el sha256 de cada columna en `metricas/huellas_fe/`, para comparar corridas (ADR 0021).",
+     "toca": [{"nodo": "datos", "modo": "lee", "ruta": "historia/reparado/ (201901 … m)"}, {"nodo": "datos", "modo": "escribe", "ruta": "metricas/huellas_fe/foto_mes=<m>.json"}], "adr": ["0009", "0016", "0019", "0021"]},
     {"id": "drift", "funcion": "_drift", "archivo": "pipeline/drift.py",
      "que": "PSI de cada variable contra 201912 (el último mes sembrado) y contra el mes anterior.",
      "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "metricas/drift/foto_mes=<m>/"}], "adr": []},
@@ -735,7 +737,7 @@ function cadena(objeto, mes, comando, o = {}) {
 }
 function lanzar(mes, o = {}) {
   return { tipo: "mover", arista: "e_run", s: L.arranque_job, fila: "arranque_job", rapido: o.rapido,
-    log: [["workflow", "INFO", `jobs.run produccion con args [pipeline.produccion, ${mes}]; espera a que termine`]],
+    log: [["workflow", "INFO", `jobs.run produccion con args [pipeline.produccion, ${mes}, --evento]; espera a que termine`]],
     inicio: (st) => { st.marcas.job = "corriendo"; st.marcas.workflow = "corriendo"; } };
 }
 function pasosDelJob(mes, o = {}) {
@@ -755,8 +757,8 @@ function pasosDelJob(mes, o = {}) {
     } else if (p.id === "cerrar") {
       const job = r1(JOB_S), esp = o.reproceso ? null : r1(ESPERA);
       const total = o.reproceso ? job : r1(ESPERA + JOB_S);
-      beat.logFin = [["job", "INFO", `[${mes}] ok en ${total}s (espera ${esp === null ? "> 120" : esp}s, job ${job}s)`]];
-      if (o.reproceso) beat.logFin.push(["nota", "INFO", "la espera desde la subida original supera MAX_ESPERA_EVENTO (120 s): el total cuenta solo el job"]);
+      beat.logFin = [["job", "INFO", `[${mes}] ok en ${total}s (espera ${esp === null ? "de la subida vieja" : esp}s, job ${job}s)`]];
+      if (o.reproceso) beat.logFin.push(["nota", "INFO", "reprocesar lanza el job sin --evento: el total cuenta solo el job, no la espera desde la subida original"]);
       beat.inicio = (st) => { st.ledger[mes] = "ok"; };
     } else if (o.falla === p.id) {
       b.push({ ...beat, s: 3, color: "rojo", toca: [{ nodo: "modelos", modo: "lee", ruta: "catalogo/<id>/<version>/" }],

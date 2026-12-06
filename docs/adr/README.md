@@ -26,6 +26,8 @@ Diseño de origen: [`docs/superpowers/specs/2026-11-26-pipeline-arquitectura-des
 | [0017](0017-eventarc-sin-dead-letter.md) | Eventarc maneja la suscripción: no hay tema dead-letter (modifica 0001) | Aceptado |
 | [0018](0018-tiempo-hasta-15-min-por-mes.md) | Tiempo: hasta 15 min por mes, con 12 de trabajo planificado; timeout del job en 30 min (reemplaza 0005) | Aceptado |
 | [0019](0019-produccion-usa-el-fe-y-los-modelos-de-experimentos-base.md) | Producción usa el FE y los modelos de `experimentos/base/`; todas las estrategias comparten ese FE (reemplaza 0011, modifica 0009) | Aceptado |
+| [0020](0020-produccion-sigue-en-un-cloud-run-job-de-8-vcpu.md) | Producción sigue en un Cloud Run Job de 8 vCPU y 32 GiB (confirma 0001, con mediciones de T3) | Aceptado |
+| [0021](0021-las-huellas-se-comparan-en-la-misma-plataforma.md) | Las huellas se comparan dentro de la misma plataforma; la de referencia es linux/amd64 | Aceptado |
 
 ## Plantilla
 
