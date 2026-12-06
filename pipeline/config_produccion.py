@@ -19,9 +19,18 @@ class Estrategia:
 
 
 @dataclass
+class Tiempo:
+    """Presupuesto de un mes en segundos, contado desde la subida del archivo (ADR 0018)."""
+    limite_s: int        # límite duro de la consigna: 15 min
+    margen_s: int        # hasta acá llega el trabajo planificado; el resto es latencia y variabilidad
+    objetivo_uso_s: int  # piso de trabajo útil que se busca usar (inferencia + reentreno, T5)
+
+
+@dataclass
 class ConfigProduccion:
     campeona: str
     estrategias: dict[str, Estrategia]
+    tiempo: Tiempo
 
 
 def leer_config(ruta: Path = RUTA_DEFAULT) -> ConfigProduccion:
@@ -35,4 +44,7 @@ def leer_config(ruta: Path = RUTA_DEFAULT) -> ConfigProduccion:
             raise ValueError(f"{id_}: corte {estrategias[id_].corte!r} desconocido")
     if crudo["campeona"] not in estrategias:
         raise ValueError(f"la campeona {crudo['campeona']!r} no está entre las estrategias")
-    return ConfigProduccion(campeona=crudo["campeona"], estrategias=estrategias)
+    tiempo = Tiempo(**crudo["tiempo"])
+    if not 0 < tiempo.objetivo_uso_s <= tiempo.margen_s <= tiempo.limite_s:
+        raise ValueError(f"tiempo incoherente {tiempo}: tiene que ser 0 < objetivo_uso_s ≤ margen_s ≤ limite_s")
+    return ConfigProduccion(campeona=crudo["campeona"], estrategias=estrategias, tiempo=tiempo)

@@ -1,6 +1,6 @@
 # 0005. Tiempo: menos de 5 min por mes; el job tiene un timeout de 30 min
 
-- Estado: Aceptado
+- Estado: Reemplazado por 0018
 - Fecha: 2026-11-26
 - Decidió: el alumno, a propuesta de Claude (diseño: `docs/superpowers/specs/2026-11-26-pipeline-arquitectura-design.md`)
 

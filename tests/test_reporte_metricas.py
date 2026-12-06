@@ -3,10 +3,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from comun import config
 from pipeline import reporte_metricas as rm
+from pipeline.config_produccion import Tiempo
 from pipeline.drift import psi
 from pipeline.reporte import generar_reporte
+
+TIEMPO = Tiempo(limite_s=900, margen_s=720, objetivo_uso_s=600)
 
 
 def _drift(filas):
@@ -44,7 +46,7 @@ def test_recurrentes_no_se_alertan():
     assert not rec[(202001, "v")] and rec[(202002, "v")] and rec[(202003, "v")]
     assert not rec[(202003, "w")]
     a = rm.alertas(pd.DataFrame(columns=["foto_mes", "paso", "segundos"]), _reparaciones([]), m,
-                   pd.DataFrame(columns=["foto_mes", "estrategia", "p50"]), pd.DataFrame(), "s", 300)
+                   pd.DataFrame(columns=["foto_mes", "estrategia", "p50"]), pd.DataFrame(), "s", TIEMPO)
     drift = a[a["tipo"] == "drift"].set_index("foto_mes")["mensaje"]
     assert "v" in drift[202001] and 202002 not in drift.index and "w (0.90)" in drift[202003]
 
@@ -67,7 +69,7 @@ def _mundo_202006():
 def test_calidad_de_datos_no_drift_del_modelo():
     corridas, reparaciones, drift, scores = _mundo_202006()
     marcado = rm.marcar_recurrentes(rm.marcar_artefactos(drift, reparaciones))
-    a = rm.alertas(corridas, reparaciones, marcado, scores, pd.DataFrame(), "s", 300)
+    a = rm.alertas(corridas, reparaciones, marcado, scores, pd.DataFrame(), "s", TIEMPO)
     junio = a[a["foto_mes"] == 202006]
     assert junio["tipo"].tolist() == ["calidad_datos"]  # una sola alerta, no tres sueltas
     assert junio["nivel"].iloc[0] == "rojo" and "no drift del modelo" in junio["mensaje"].iloc[0]
@@ -76,11 +78,12 @@ def test_calidad_de_datos_no_drift_del_modelo():
 
 def test_alertas_de_tiempo_segun_el_limite():
     corridas = pd.DataFrame({"foto_mes": [202001, 202002, 202003], "paso": "total",
-                             "segundos": [100.0, 250.0, 310.0]})
+                             "segundos": [100.0, 721.0, 901.0]})
     vacia = _drift([])
     a = rm.alertas(corridas, _reparaciones([]), rm.marcar_recurrentes(rm.marcar_artefactos(vacia, _reparaciones([]))),
-                   pd.DataFrame(columns=["foto_mes", "estrategia", "p50"]), pd.DataFrame(), "s", 300)
+                   pd.DataFrame(columns=["foto_mes", "estrategia", "p50"]), pd.DataFrame(), "s", TIEMPO)
     assert a[["foto_mes", "nivel"]].values.tolist() == [[202002, "amarillo"], [202003, "rojo"]]
+    assert a["etiqueta"].tolist() == ["SIN MARGEN", "SUPERA 15 MIN"]
 
 
 # --- resultados --------------------------------------------------------------
@@ -113,7 +116,7 @@ def test_perdida_por_corte_fijo():
     corridas = pd.DataFrame(columns=["foto_mes", "paso", "segundos"])
     vacia = rm.marcar_recurrentes(rm.marcar_artefactos(_drift([]), _reparaciones([])))
     a = rm.alertas(corridas, _reparaciones([]), vacia, pd.DataFrame(columns=["foto_mes", "estrategia", "p50"]),
-                   m, "a", 300)
+                   m, "a", TIEMPO)
     assert a["tipo"].tolist() == ["corte"] and "50,00M" in a["mensaje"].iloc[0]
 
 
@@ -130,6 +133,9 @@ def test_tendencia_proyecta_cuando_se_llega_al_limite():
     assert t.loc["total", "meses_hasta_limite"] == pytest.approx(19)  # (300 − 110) / 10
     assert t.loc["madurar", "meses_hasta_limite"] == pytest.approx(19)
     assert np.isinf(t.loc["puntuar", "meses_hasta_limite"])  # no crece
+    # con el límite ya superado faltan 0 meses, no un número negativo
+    pasado = rm.tendencia_pasos(corridas, 100).set_index("paso")
+    assert pasado.loc["total", "meses_hasta_limite"] == 0
 
 
 # --- el reporte entero -------------------------------------------------------
@@ -146,10 +152,10 @@ def test_reporte_completo_marca_el_mes_roto(tmp_path):
                                             "estrategia_b": "b", "jaccard_top": [0.93, 0.86]}),
               "maduras": maduras, "curvas": curvas,
               "estrategias": pd.DataFrame({"estrategia": ["a", "b"], "campeona": [True, False]})}
-    html = generar_reporte(tablas, tmp_path).read_text(encoding="utf-8")
+    html = generar_reporte(tablas, tmp_path, TIEMPO).read_text(encoding="utf-8")
     assert "202006: ROJO" in html and "CALIDAD DE DATOS" in html
     assert "campeona: <b>a</b>" in html
     assert "cae 7.0 puntos" in html
     assert "Pérdida por el corte fijo" in html
     assert (tmp_path / "alertas.csv").exists()
-    assert f"de {config.LIMITE_SEGUNDOS_MES} s" in html  # el límite sale de la configuración
+    assert "1:40 de 15:00" in html  # el presupuesto llega de produccion.yaml (ADR 0018)

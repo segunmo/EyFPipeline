@@ -1,0 +1,9 @@
+# Cómo Cloud Build arma la imagen (make imagen-build). Corre como sa-build (infra/terraform/main/iam.tf)
+# y loguea solo a Cloud Logging: con una cuenta propia, Cloud Build pide elegir dónde van los logs.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${_IMAGEN}", "."]
+images: ["${_IMAGEN}"]
+serviceAccount: "projects/${PROJECT_ID}/serviceAccounts/${_SA_BUILD}"
+options:
+  logging: CLOUD_LOGGING_ONLY

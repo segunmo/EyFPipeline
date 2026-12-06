@@ -9,7 +9,8 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
-_SEMILLA = re.compile(r"seed_(\d+)\.txt$")
+# `..._seed_1977.txt` (fábrica, tests) o `trial7_seed1977.txt` (los modelos de experimentos/base/).
+_SEMILLA = re.compile(r"seed_?(\d+)\.txt$")
 
 
 def _archivos_por_semilla(rutas: dict) -> dict[int, object]:
@@ -30,6 +31,6 @@ def puntuar(features: pd.DataFrame, artefactos: dict, params: dict) -> np.ndarra
             modelo = lgb.Booster(model_file=str(por_semilla[semilla]))
             # En paralelo (todos los núcleos): cada fila se puntúa sola recorriendo los árboles,
             # así que el resultado no depende de la cantidad de hilos, y en un solo hilo 6 modelos
-            # de 2.689 árboles sobre 160k filas no entran en los 5 min (ADR 0005).
+            # de 2.689 árboles sobre 160k filas se comen el presupuesto del mes (ADR 0018).
             predicciones.append(modelo.predict(X))
     return np.mean(predicciones, axis=0)

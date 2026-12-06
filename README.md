@@ -5,7 +5,7 @@ Repo del equipo para la Segunda Competencia de Data Mining en Economía y Finanz
 - **Pipeline productivo.** Una fábrica de modelos que entrena offline en Google Cloud y un pipeline de producción que procesa cada mes nuevo (`input/<yyyymm>.csv` → `output/churn_<yyyymm>.csv` + reporte) en menos de 5 minutos por mes.
 - **Experimento Colaborativo.** ¿Las features supervisadas sacadas de un Random Forest mejoran al LightGBM baseline?
 
-**Estado:** el pipeline de producción corre local de punta a punta (parte 1). La nube (Terraform, eventos) es la parte 2. Decisiones de arquitectura: [docs/adr/](docs/adr/README.md). Estado detallado: [HANDOFF.md](HANDOFF.md).
+**Estado:** el pipeline de producción corre local de punta a punta (parte 1). La nube (Terraform, eventos) es la parte 2. Arquitectura con diagramas: [docs/arquitectura.md](docs/arquitectura.md); simulación animada (se abre con doble clic): [docs/simulacion/pipeline.html](docs/simulacion/pipeline.html); decisiones: [docs/adr/](docs/adr/README.md); operación en la nube: [docs/OPERACION.md](docs/OPERACION.md). Estado detallado: [HANDOFF.md](HANDOFF.md).
 
 ## Estructura
 
@@ -28,7 +28,7 @@ data/              dataset crudo y features (fuera de git)
 
 ## Pipeline productivo: correrlo local
 
-Requisitos: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` y el crudo en `data/competencia_02_crudo.csv.gz`. Los 6 modelos del baseline van en `data/modelos_baseline_equipo/`.
+Requisitos: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` y el crudo en `data/competencia_02_crudo.csv.gz`. Los 9 modelos de producción ya vienen en el repo, en `experimentos/base/` (ADR 0019).
 
 En orden:
 
@@ -36,8 +36,7 @@ En orden:
 |---|---|---|
 | `make test` | tests rápidos, sin datos | ~20 s |
 | `make sembrar` | historia 2019 en `work/local/datos` + `work/simulacion/input/202001..06.csv` | ~1 min |
-| `make publicar-baseline` | los 6 LightGBM al catálogo (`baseline_lgbm@v1`), verificando sus sha256 | segundos |
-| `make paridad` | comprueba que la tubería nueva da la ganancia del baseline en 201910 (288,567M a 4.000) | ~2 min |
+| `make publicar-base` | los 9 LightGBM de `experimentos/base/` al catálogo (`base_lgbm@v1`), verificando sus sha256 y sus features | segundos |
 | `make simular` | procesa 202001 → 202006 de a uno | ~3 min por mes |
 | `make estado` | qué meses están `ok`, `fallido` o en curso, y cuánto tardaron | — |
 | `make tablero` | abre `work/local/salidas/reporte/index.html` | — |

@@ -30,8 +30,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from comun import config  # noqa: E402
 from pipeline import reporte_metricas as rm  # noqa: E402
+from pipeline.config_produccion import Tiempo  # noqa: E402
 from pipeline.madurar import COLUMNAS_CURVA  # noqa: E402
 
 SIN_CLASE = "todavía no hay meses con clase completa"
@@ -137,6 +137,9 @@ color:#233246;font-size:13px;margin:10px 0}
 background:var(--acento);color:#fff;font-weight:700;font-size:11px;font-family:Georgia,serif;margin-top:1px}
 .nota.lectura{background:#fff8ec;border-color:#f6e2b8;color:#4a3712}
 .nota.lectura::before{content:"→";background:#c98500;font-family:inherit}
+.pendiente{border:1px solid #f0c36a;border-left:6px solid var(--amarillo);background:#fff9ea;border-radius:12px;
+padding:12px 18px;margin-bottom:22px}
+.pendiente ul{margin:6px 0 0;padding-left:20px}
 /* tablas */
 .tabla{overflow:auto;max-height:520px;border:1px solid var(--borde);border-radius:10px;margin:8px 0}
 table{border-collapse:collapse;width:100%;font-size:12px}
@@ -332,16 +335,17 @@ def _resumen(c) -> str:
     if totales.empty:
         return _vacio("sin meses procesados")
     ultimo = int(totales.index.max())
-    segundos, limite, alertas = float(totales[ultimo]), c["limite"], c["alertas"]
+    segundos, tiempo, alertas = float(totales[ultimo]), c["tiempo"], c["alertas"]
     nivel = rm.semaforo(alertas, ultimo)
     envios = c["scores"].loc[(c["scores"]["foto_mes"] == ultimo) & (c["scores"]["estrategia"] == c["campeona"]),
                              "envios"]
-    uso = segundos / limite
-    color_tiempo = (COLORES["rojo"] if uso > 1 else COLORES["amarillo"] if uso > rm.ALERTA_TIEMPO
+    uso = segundos / tiempo.limite_s
+    color_tiempo = (COLORES["rojo"] if segundos > tiempo.limite_s
+                    else COLORES["amarillo"] if segundos > tiempo.margen_s
                     else COLORES["verde"])
     tarjetas = [
-        dict(etiqueta="Tiempo total", valor=f"{segundos:.0f} s", barra=uso, color=color_tiempo,
-             detalle=f"de {limite:.0f} s ({_pct(uso)} del límite; margen {limite - segundos:.0f} s)"),
+        dict(etiqueta="Tiempo total", valor=rm._mmss(segundos), barra=uso, color=color_tiempo,
+             detalle=f"de {rm._mmss(tiempo.limite_s)} ({_pct(uso)} del límite)"),
         dict(etiqueta="Envíos de la campeona", valor=rm._entero(envios.iloc[0]) if len(envios) else "—",
              detalle=f"en {ultimo}"),
         dict(etiqueta="Variables reparadas", valor=str(int((c["reparaciones"]["foto_mes"] == ultimo).sum())),
@@ -373,10 +377,12 @@ def _resumen(c) -> str:
 
 
 def _operacion(c) -> str:
-    corridas, limite, totales = c["corridas"], c["limite"], c["totales"]
+    corridas, tiempo, totales = c["corridas"], c["tiempo"], c["totales"]
     tabla = totales.rename("segundos").reset_index()
-    tabla["margen_s"] = limite - tabla["segundos"]
-    tabla["uso_del_limite"] = (tabla["segundos"] / limite).map(_pct)
+    # Un mes corto no es un error: se muestra cuánto del presupuesto usó, para ver cuánto queda
+    tabla["uso"] = [f"{rm._mmss(s)} de {rm._mmss(tiempo.limite_s)}" for s in tabla["segundos"]]
+    tabla["uso_del_limite"] = (tabla["segundos"] / tiempo.limite_s).map(_pct)
+    tabla["quedan_s"] = tiempo.limite_s - tabla["segundos"]
     # una pastilla por alerta del mes, con el color de su nivel
     pastillas = {}
     for a in c["alertas"].itertuples(index=False):
@@ -384,25 +390,29 @@ def _operacion(c) -> str:
     # dtype=object: pandas 3 convertiría la lista a `str` y perdería la marca de _Html (saldría escapado)
     tabla["alerta"] = pd.Series([_Html(pastillas.get(m, "")) for m in tabla["foto_mes"]], index=tabla.index,
                                 dtype=object)
-    tendencia = rm.tendencia_pasos(corridas, limite)
+    tendencia = rm.tendencia_pasos(corridas, tiempo.limite_s)
     proyeccion = ""
     if len(tendencia):
         total = tendencia[tendencia["paso"] == "total"]
         if len(total) and total["pendiente_s_mes"].iloc[0] > 0:
             m = total["meses_hasta_limite"].iloc[0]
-            proyeccion = (f"A este ritmo (+{total['pendiente_s_mes'].iloc[0]:.1f} s por mes), el total llega al "
-                          f"límite en unos <b>{m:.0f} meses</b>.")
+            ritmo = f"{total['pendiente_s_mes'].iloc[0]:.1f} s por mes"
+            if total["ultimo_s"].iloc[0] > tiempo.limite_s:
+                proyeccion = f"El total <b>ya superó el límite</b> y crece {ritmo}."
+            else:
+                proyeccion = f"A este ritmo (+{ritmo}), el total llega al límite en unos <b>{m:.0f} meses</b>."
         else:
             proyeccion = "El tiempo total no crece: no hay proyección de llegar al límite."
     html = ""
     if len(tabla):
         grafico = _grafico(tabla.assign(serie="total"), "foto_mes", "segundos", "serie",
                            "Tiempo total por mes (s)",
-                           {f"límite {limite:.0f} s": limite,
-                            f"{rm.ALERTA_TIEMPO:.0%} del límite": rm.ALERTA_TIEMPO * limite})
+                           {f"límite {tiempo.limite_s} s": tiempo.limite_s,
+                            f"margen {tiempo.margen_s} s": tiempo.margen_s})
         html += _grilla(grafico, (_nota(proyeccion, "lectura") if proyeccion else "")
-                        + _nota(f"El límite ({limite:.0f} s por mes) sale de <code>config.LIMITE_SEGUNDOS_MES</code>. "
-                                f"Se avisa en amarillo al pasar el {rm.ALERTA_TIEMPO:.0%}."))
+                        + _nota(f"Presupuesto por mes (ADR 0018, <code>tiempo</code> en <code>produccion.yaml</code>): "
+                                f"el trabajo planificado termina en {rm._mmss(tiempo.margen_s)} (pasarlo es "
+                                f"amarillo) y el límite de la consigna es {rm._mmss(tiempo.limite_s)} (rojo)."))
     html += _tabla(tabla)
     pasos = corridas[corridas["paso"] != "total"]
     if len(pasos):
@@ -413,7 +423,7 @@ def _operacion(c) -> str:
     if len(tendencia):
         html += ("<h3>Tendencia por paso</h3>"
                  + _nota("<b>meses_hasta_limite</b>: si solo ese paso siguiera creciendo así, en cuántos meses "
-                         "se comería el margen actual.")
+                         "se comería el tiempo que queda hasta el límite (0: el total ya lo superó).")
                  + _tabla(tendencia))
     return html + _nota(
         "Todos los meses de la tabla terminaron <b>ok</b>: corridas/ solo registra los que cierran (los fallidos "
@@ -626,6 +636,14 @@ def _cabecera(c) -> str:
     return f"<header class='pagina'><h1>Pipeline churn — reporte acumulativo</h1><p>{detalle}</p></header>"
 
 
+def _avisos(avisos: list[str]) -> str:
+    """Lo que está pendiente de decidir (por ejemplo, un corte provisorio): va arriba de todo."""
+    if not avisos:
+        return ""
+    items = "".join(f"<li>{escape(a)}</li>" for a in avisos)
+    return f"<div class='pendiente'><b>PENDIENTE</b><ul>{items}</ul></div>"
+
+
 # --- Entrada -----------------------------------------------------------------
 
 def _campeona(tablas: dict) -> str:
@@ -637,16 +655,16 @@ def _campeona(tablas: dict) -> str:
     return nombres[0] if nombres else ""
 
 
-def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path) -> Path:
+def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiempo,
+                    avisos: list[str] | None = None) -> Path:
     destino = Path(destino)
     destino.mkdir(parents=True, exist_ok=True)
-    limite = config.LIMITE_SEGUNDOS_MES
     corridas, reparaciones, maduras = tablas["corridas"], tablas["reparaciones"], tablas["maduras"]
     campeona = _campeona(tablas)
     drift_marcado = rm.marcar_recurrentes(rm.marcar_artefactos(tablas["drift"], reparaciones))
-    alertas = rm.alertas(corridas, reparaciones, drift_marcado, tablas["scores"], maduras, campeona, limite)
+    alertas = rm.alertas(corridas, reparaciones, drift_marcado, tablas["scores"], maduras, campeona, tiempo)
     contexto = {
-        "limite": limite, "campeona": campeona, "alertas": alertas, "corridas": corridas,
+        "tiempo": tiempo, "campeona": campeona, "alertas": alertas, "corridas": corridas,
         "totales": corridas[corridas["paso"] == "total"].groupby("foto_mes")["segundos"].last(),
         "reparaciones": reparaciones, "drift_marcado": drift_marcado,
         "resumen_datos": rm.resumen_datos(reparaciones, tablas["drift"]),
@@ -663,7 +681,7 @@ def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path) -> Path:
     html = ("<!doctype html><html lang='es'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>Pipeline churn — reporte</title><style>{CSS}</style></head><body>"
-            f"{_menu(contexto)}<main>{_cabecera(contexto)}{cuerpo}</main></body></html>")
+            f"{_menu(contexto)}<main>{_cabecera(contexto)}{_avisos(avisos or [])}{cuerpo}</main></body></html>")
     ruta = destino / "index.html"
     ruta.write_text(html, encoding="utf-8")
     return ruta

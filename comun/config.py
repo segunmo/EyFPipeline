@@ -19,6 +19,9 @@ RESULTADOS = RAIZ / "resultados"
 PARQUET_FE = DATA / "features" / "competencia_02_202006_fe.parquet"
 MODELOS_BASELINE = DATA / "modelos_baseline_equipo"
 MANIFIESTO_BASELINE = RAIZ / "referencia" / "modelos_baseline_equipo_manifiesto.csv"
+# El baseline de producción (ADR 0019): FE, 9 modelos y ensamble.json de Pedro, en git (Q6).
+BASE_EQUIPO = RAIZ / "experimentos" / "base"
+MANIFIESTO_BASE = RAIZ / "referencia" / "modelos_base_manifiesto.csv"
 # Tipos de columna que vio el FE del equipo: la siembra los fija en vez de inferirlos.
 ESQUEMA_ENTRADA = RAIZ / "referencia" / "fe_duckdb" / "reportes_corrida" / "esquema_entrada.csv"
 CRUDO = DATA / "competencia_02_crudo.csv.gz"
@@ -45,10 +48,7 @@ MAX_ENVIOS = 15_000
 # por las semillas propias de cada integrante que pide la materia: cambiarlas es tocar estas líneas.
 # DESVÍO D7: ver docs/DESVIOS_BASELINE.md
 SEMILLA = 12                                            # Optuna, RF de desarrollo, todo azar "único"
-SEMILLAS_FINALES = [1977, 1978, 2000, 2001, 2003, 2007]  # los 6 modelos finales (D8)
-
-# --- Operación ---------------------------------------------------------------
-# Límite de tiempo por mes, desde que llega input/<m>.csv hasta que están la salida y el
-# reporte. La consigna permite 900 s (15 min); el equipo se fijó 300 s (ADR 0005) para tener
-# margen en la nube. El reporte mide y alerta contra este valor: cambiarlo es tocar esta línea.
-LIMITE_SEGUNDOS_MES = 300
+SEMILLAS_FINALES = [1977, 1978, 2000, 2001, 2003, 2007]  # los 6 modelos finales del colaborativo (D8)
+# Las 9 del baseline de producción (experimentos/base/, ADR 0019), en el orden de ensamble.json.
+# DESVÍO D12: ver docs/DESVIOS_BASELINE.md
+SEMILLAS_BASE = [1977, 1978, 2000, 2001, 2003, 2007, 2004, 2005, 2026]

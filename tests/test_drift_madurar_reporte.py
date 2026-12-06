@@ -5,8 +5,11 @@ import pytest
 
 from comun import config
 from pipeline.drift import psi, tabla_drift
+from pipeline.config_produccion import Tiempo
 from pipeline.madurar import metricas_maduras, metricas_y_curvas
 from pipeline.reporte import generar_reporte
+
+TIEMPO = Tiempo(limite_s=900, margen_s=720, objetivo_uso_s=600)
 
 
 # --- drift -------------------------------------------------------------------
@@ -106,15 +109,29 @@ def tablas_minimas():
     }
 
 
-def test_reporte_secciones_y_alerta(tmp_path, tablas_minimas):
-    # un segundo arriba del límite configurado (hoy 300 s, ADR 0005): sea cual sea, tiene que alertar
-    tablas_minimas["corridas"].loc[len(tablas_minimas["corridas"])] = [
-        202002, "total", config.LIMITE_SEGUNDOS_MES + 1.0]
-    html = generar_reporte(tablas_minimas, tmp_path).read_text(encoding="utf-8")
-    for t in ["Resumen", "Operación", "Datos", "Drift", "Scores", "Resultados con clase", "SUPERA EL LÍMITE",
+def test_reporte_secciones_y_alertas(tmp_path, tablas_minimas):
+    """ADR 0018: pasar el margen (720 s) es SIN MARGEN; pasar el límite (900 s), SUPERA 15 MIN."""
+    c = tablas_minimas["corridas"]
+    c.loc[len(c)] = [202002, "total", 721.0]
+    c.loc[len(c)] = [202003, "total", 901.0]
+    html = generar_reporte(tablas_minimas, tmp_path, TIEMPO).read_text(encoding="utf-8")
+    for t in ["Resumen", "Operación", "Datos", "Drift", "Scores", "Resultados con clase", "SIN MARGEN", "SUPERA 15 MIN",
               "todavía no hay meses con clase completa"]:
         assert t in html
     assert (tmp_path / "maduras.csv").exists() and (tmp_path / "corridas.csv").exists()
+
+
+def test_reporte_muestra_lo_pendiente(tmp_path, tablas_minimas):
+    html = generar_reporte(tablas_minimas, tmp_path, TIEMPO, ["Corte PROVISORIO en base_9s"]).read_text(encoding="utf-8")
+    assert "PENDIENTE" in html and "Corte PROVISORIO en base_9s" in html
+    assert "PENDIENTE" not in generar_reporte(tablas_minimas, tmp_path, TIEMPO).read_text(encoding="utf-8")
+
+
+def test_reporte_uso_del_presupuesto(tmp_path, tablas_minimas):
+    """Un mes corto no es un error: se muestra cuánto del presupuesto usó (40 s de 900)."""
+    html = generar_reporte(tablas_minimas, tmp_path, TIEMPO).read_text(encoding="utf-8")
+    assert "0:40 de 15:00" in html
+    assert "SIN MARGEN" not in html and "SUPERA" not in html
 
 
 def test_reporte_con_maduras_grafica(tmp_path, tablas_minimas):
@@ -122,6 +139,6 @@ def test_reporte_con_maduras_grafica(tmp_path, tablas_minimas):
         "foto_mes": [202001, 202001], "estrategia": ["s1", "s2"], "envios": [4500, 4500],
         "ganancia_real": [1e8, 9e7], "auc": [0.9, 0.88], "envios_optimo": [4000, 5000],
         "ganancia_optima": [1.1e8, 9.5e7]})
-    html = generar_reporte(tablas_minimas, tmp_path).read_text(encoding="utf-8")
+    html = generar_reporte(tablas_minimas, tmp_path, TIEMPO).read_text(encoding="utf-8")
     assert "todavía no hay meses" not in html
     assert html.count("data:image/png;base64,") >= 3

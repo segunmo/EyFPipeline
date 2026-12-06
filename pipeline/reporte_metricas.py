@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from comun.meses import sumar_meses
+from pipeline.config_produccion import Tiempo
 from pipeline.drift import SUAVIZADO
 
 # El PSI más alto posible con el suavizado de drift.py: toda la masa pasa de un bin a otro que
@@ -19,7 +20,6 @@ TOPE_PSI = 2 * (1 - SUAVIZADO) * np.log(1 / SUAVIZADO)
 
 PSI_ALTO = 0.25              # regla habitual del PSI: > 0,25 es un cambio fuerte
 FRACCION_RECURRENTE = 0.5    # alto en ≥ la mitad de los meses anteriores: es de la variable, no del mes
-ALERTA_TIEMPO = 0.8          # avisar antes de llegar al límite, no cuando ya se pasó
 AVALANCHA_REPARACIONES = 10  # ~7 % de las 152 variables: ya no es un detalle de formato del archivo
 MIN_ARTEFACTOS = 10          # idem, contado en variables cuyo PSI es artefacto de la reparación
 SALTO_SCORE = 1.5            # p50 del score 50 % arriba (o abajo) de la mediana de los meses anteriores
@@ -43,6 +43,11 @@ def _millones(x: float) -> str:
 def _entero(x) -> str:
     """4500 → '4.500'."""
     return f"{int(x):,}".replace(",", ".")
+
+
+def _mmss(segundos: float) -> str:
+    """193 → '3:13'."""
+    return f"{int(segundos // 60)}:{int(segundos % 60):02d}"
 
 
 # --- Drift: separar el dato roto del drift real --------------------------------
@@ -195,7 +200,7 @@ def tendencia_pasos(corridas: pd.DataFrame, limite: float) -> pd.DataFrame:
     if len(piv) < 3 or "total" not in piv.columns:
         return pd.DataFrame(columns=columnas)
     x = np.arange(len(piv), dtype=float)  # meses consecutivos: el ledger obliga a procesar en orden
-    margen = limite - piv["total"].iloc[-1]
+    margen = max(limite - piv["total"].iloc[-1], 0.0)  # si el total ya pasó el límite, faltan 0 meses
     filas = []
     for paso in piv.columns:
         y = piv[paso]
@@ -213,7 +218,7 @@ def tendencia_pasos(corridas: pd.DataFrame, limite: float) -> pd.DataFrame:
 # --- Alertas -------------------------------------------------------------------
 
 def alertas(corridas: pd.DataFrame, reparaciones: pd.DataFrame, drift_marcado: pd.DataFrame,
-            scores: pd.DataFrame, maduras: pd.DataFrame, campeona: str, limite: float) -> pd.DataFrame:
+            scores: pd.DataFrame, maduras: pd.DataFrame, campeona: str, tiempo: Tiempo) -> pd.DataFrame:
     """Una fila por alerta: foto_mes, nivel (rojo/amarillo), tipo, etiqueta corta y mensaje."""
     filas = []
 
@@ -223,11 +228,14 @@ def alertas(corridas: pd.DataFrame, reparaciones: pd.DataFrame, drift_marcado: p
 
     totales = corridas[corridas["paso"] == "total"].groupby("foto_mes")["segundos"].last()
     for mes, s in totales.items():
-        if s > limite:
-            alerta(mes, "rojo", "tiempo", "SUPERA EL LÍMITE", f"{s:.0f} s: supera el límite de {limite:.0f} s")
-        elif s > ALERTA_TIEMPO * limite:
-            alerta(mes, "amarillo", "tiempo", "CERCA DEL LÍMITE",
-                   f"{s:.0f} s: más del {ALERTA_TIEMPO:.0%} del límite de {limite:.0f} s")
+        # Pasar el límite incumple la consigna; pasar el margen todavía cumple, pero sin aire (ADR 0018)
+        if s > tiempo.limite_s:
+            alerta(mes, "rojo", "tiempo", f"SUPERA {tiempo.limite_s // 60} MIN",
+                   f"tardó {_mmss(s)}: supera el límite de {_mmss(tiempo.limite_s)}")
+        elif s > tiempo.margen_s:
+            alerta(mes, "amarillo", "tiempo", "SIN MARGEN",
+                   f"tardó {_mmss(s)}: pasó los {_mmss(tiempo.margen_s)} de trabajo planificado "
+                   f"(el límite es {_mmss(tiempo.limite_s)})")
 
     n_reparadas = reparaciones.groupby("foto_mes").size()
     artefactos = drift_marcado[drift_marcado["artefacto"]].groupby("foto_mes")["variable"].nunique()

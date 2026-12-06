@@ -1,0 +1,23 @@
+# Lo que `gcloud builds submit` NO sube a Cloud Build: solo viaja el código que usa el Dockerfile.
+.gcloudignore
+.git
+.gitignore
+.venv
+venv
+data
+work
+input
+output
+.superpowers
+infra
+docs
+experimentos
+resultados
+tests
+**/__pycache__
+*.parquet
+*.csv.gz
+*.tfvars
+*.tfstate*
+*.tfplan
+.pytest_cache

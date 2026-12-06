@@ -1,0 +1,17 @@
+# La imagen lleva solo código: nada de datos, modelos, entornos ni historia de git.
+.git
+.venv
+venv
+data
+work
+input
+output
+.superpowers
+infra
+docs
+experimentos
+resultados
+tests
+**/__pycache__
+*.parquet
+*.csv.gz
