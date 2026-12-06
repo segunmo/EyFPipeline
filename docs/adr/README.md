@@ -28,6 +28,7 @@ Diseño de origen: [`docs/superpowers/specs/2026-11-26-pipeline-arquitectura-des
 | [0019](0019-produccion-usa-el-fe-y-los-modelos-de-experimentos-base.md) | Producción usa el FE y los modelos de `experimentos/base/`; todas las estrategias comparten ese FE (reemplaza 0011, modifica 0009) | Aceptado |
 | [0020](0020-produccion-sigue-en-un-cloud-run-job-de-8-vcpu.md) | Producción sigue en un Cloud Run Job de 8 vCPU y 32 GiB (confirma 0001, con mediciones de T3) | Aceptado |
 | [0021](0021-las-huellas-se-comparan-en-la-misma-plataforma.md) | Las huellas se comparan dentro de la misma plataforma; la de referencia es linux/amd64 | Aceptado |
+| [0022](0022-201911-y-201912-se-puntuan-una-vez-para-el-reporte.md) | 201911 y 201912 se puntúan una sola vez, aparte, para que el reporte tenga más meses medidos | Aceptado |
 
 ## Plantilla
 

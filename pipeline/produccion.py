@@ -15,6 +15,7 @@ Corre igual en la notebook (carpetas bajo work/local) y en Cloud Run (variables 
 """
 import io
 import json
+import os
 import sys
 import tempfile
 import time
@@ -31,7 +32,7 @@ from comun.almacen import Almacen, Almacenes, almacenes_desde_entorno
 from comun.catalogo import cargar_modelo
 from comun.clase import clase_ternaria
 from comun.features import FE_VERSION, calcular_features, huellas_columnas
-from comun.meses import PRIMER_MES, sumar_meses, verificar_mes_produccion
+from comun.meses import MESES_DASHBOARD, PRIMER_MES, sumar_meses, verificar_mes_produccion
 from pipeline import ledger
 from pipeline.config_produccion import ConfigProduccion, leer_config
 from pipeline.drift import tabla_drift
@@ -42,6 +43,10 @@ from pipeline.reporte import generar_reporte
 from pipeline.validar import leer_entrada, validar_entrada
 
 MES_REFERENCIA_DRIFT = 201912  # el último mes de la historia sembrada (2019)
+# Hilos de DuckDB para el FE: los 8 vCPU del job de la nube (ADR 0020). Más hilos NO es más rápido:
+# las ventanas de 1.514 columnas piden mucha más memoria y se pelean por ella. Medido con 202006 en
+# una notebook de 22 hilos: 1.095 s con 22, 248 s con 8.
+HILOS_FE = min(8, os.cpu_count() or 1)
 
 
 # --- I/O de tablas en los almacenes ------------------------------------------
@@ -124,6 +129,7 @@ def _features(ctx):
     con = duckdb.connect()
     try:
         con.execute("SET enable_progress_bar = false")
+        con.execute(f"SET threads = {HILOS_FE}")
         lista = ", ".join(f"'{r.as_posix()}'" for r in rutas)
         # union_by_name: un mismo tipo puede llegar como int en un mes y float en otro (nulos)
         con.execute(f"CREATE VIEW historia AS SELECT * FROM read_parquet([{lista}], union_by_name=true)")
@@ -209,7 +215,7 @@ def _tabla_scores(scores: pd.DataFrame) -> pd.DataFrame:
     g = scores.groupby(["foto_mes", "estrategia"])
     resumen = g["probabilidad"].quantile([0.5, 0.9, 0.99]).unstack()
     resumen.columns = ["p50", "p90", "p99"]
-    return resumen.join(g["enviar"].sum().rename("envios")).reset_index()
+    return resumen.join(g["enviar"].sum().rename("envios")).join(g.size().rename("clientes")).reset_index()
 
 
 def _tabla_solapamiento(scores: pd.DataFrame) -> pd.DataFrame:
@@ -225,8 +231,17 @@ def _tabla_solapamiento(scores: pd.DataFrame) -> pd.DataFrame:
 def _tabla_reparaciones(al: Almacenes) -> pd.DataFrame:
     filas = [{"foto_mes": int(rel.split("/")[-1][:6])} | r
              for rel in al.datos.listar("reparaciones/") for r in json.loads(al.datos.leer_bytes(rel))]
-    columnas = ["foto_mes", "columna", "tipo", "regla"]
+    columnas = ["foto_mes", "columna", "tipo", "detalle", "regla"]
     return pd.DataFrame(filas)[columnas] if filas else pd.DataFrame(columns=columnas)
+
+
+def _tabla_estrategias(cfg: ConfigProduccion) -> pd.DataFrame:
+    """Lo que dice produccion.yaml: cuál define la salida y con qué puntúa y corta cada una."""
+    return pd.DataFrame([{
+        "estrategia": e.id, "campeona": e.id == cfg.campeona, "modulo": e.modulo,
+        "modelos": ", ".join(e.modelos),
+        "parametros": ", ".join(f"{k}: {v}" for k, v in e.params.items()) or "—",
+        "corte": f"{e.corte['tipo']} {e.corte.get('n', '')}".strip()} for e in cfg.estrategias.values()])
 
 
 def _avisos(cfg: ConfigProduccion) -> list[str]:
@@ -246,9 +261,7 @@ def _reporte(ctx):
               "solapamiento": _tabla_solapamiento(ctx["todos_scores"]),
               "maduras": _leer_parquet(al.datos, "metricas/maduras.parquet"),
               "curvas": _leer_parquet(al.datos, "metricas/curvas.parquet"),
-              # de produccion.yaml: el reporte necesita saber cuál define la salida
-              "estrategias": pd.DataFrame({"estrategia": list(ctx["cfg"].estrategias),
-                                           "campeona": [e == ctx["cfg"].campeona for e in ctx["cfg"].estrategias]})}
+              "estrategias": _tabla_estrategias(ctx["cfg"])}
     destino = generar_reporte(tablas, ctx["trabajo"] / "reporte", ctx["cfg"].tiempo,
                               _avisos(ctx["cfg"])).parent
     for archivo in sorted(destino.iterdir()):
@@ -275,6 +288,20 @@ def _total(ctx) -> dict:
     job = (ahora - ctx["inicio_job"]).total_seconds()
     total = job + espera if ctx["desde_evento"] else job
     return {"total": round(total, 1), "espera": round(espera, 1), "job": round(job, 1)}
+
+
+def puntuar_retroactivo(mes: int, al: Almacenes, cfg: ConfigProduccion, trabajo: Path) -> None:
+    """Puntúa un mes de 2019 que los modelos no vieron (201911 y 201912, ADR 0022).
+
+    Son los mismos pasos `features` y `puntuar` de producción. No pasa por el ledger ni escribe
+    `output/`: no hubo campaña, solo hace falta el score para medir su ganancia cuando llegue m+2.
+    """
+    if mes not in MESES_DASHBOARD:
+        raise ValueError(f"{mes}: retroactivo es solo para {MESES_DASHBOARD}; los anteriores se usaron para entrenar")
+    ctx = {"mes": mes, "al": al, "cfg": cfg, "trabajo": Path(trabajo) / str(mes)}
+    ctx["trabajo"].mkdir(parents=True, exist_ok=True)
+    _features(ctx)
+    _puntuar(ctx)
 
 
 def procesar_mes(mes: int, al: Almacenes, cfg: ConfigProduccion, trabajo: Path,

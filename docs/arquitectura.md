@@ -219,7 +219,7 @@ Producción no puede pisar modelos, y la fábrica no toca entrada ni salidas.
 ```mermaid
 flowchart LR
     subgraph local["Laptop"]
-        LM["make simular"] --> LP["procesar_mes()<br/>en el mismo proceso"]
+        LM["make simular"] --> LP["procesar_mes()<br/>en un proceso nuevo por mes"]
         LP --> LF[("work/local/{entrada,datos,modelos,salidas}")]
     end
     subgraph nube["Nube"]

@@ -1,7 +1,7 @@
 # --- Nube (parte 2): lo incluye el Makefile ----------------------------------------
 # Los nombres salen de `terraform output`, nunca escritos a mano. Requisitos: gcloud, terraform,
 # `gcloud auth login` y `gcloud auth application-default login` (make chequear lo verifica).
-# OJO: levantar, destruir, imagen, sembrar-nube, publicar-base-nube, subir, simular-nube,
+# OJO: levantar, destruir, imagen, sembrar-nube, publicar-base-nube, retroactivo-nube, subir, simular-nube,
 # reset-nube, reprocesar-nube y entrenar CREAN, CAMBIAN o BORRAN cosas en el proyecto.
 # Solo leen: chequear, tf-init, plan, estado-nube, tablero-nube, logs.
 TF_BOOT := terraform -chdir=infra/terraform/bootstrap
@@ -12,7 +12,7 @@ NUBE = EYF_ENTRADA=gs://$(call out,bucket_entrada) EYF_DATOS=gs://$(call out,buc
 MAQUINA ?= e2-standard-8
 
 .PHONY: chequear tf-init plan levantar destruir imagen imagen-build sembrar-nube \
-	    publicar-base-nube subir simular-nube reset-nube reprocesar-nube estado-nube \
+	    publicar-base-nube retroactivo-nube subir simular-nube reset-nube reprocesar-nube estado-nube \
 	    tablero-nube logs entrenar
 
 chequear:           ## verifica herramientas y credenciales, y dice qué falta
@@ -55,6 +55,9 @@ sembrar-nube:       ## historia 2019 al bucket de datos (desde data/ local)
 
 publicar-base-nube: ## los 9 LightGBM de experimentos/base/ al catálogo del bucket de modelos
 	$(NUBE) $(PY) -m fabrica.publicar_base
+
+retroactivo-nube:   ## puntúa 201911 y 201912 para el reporte (calcula acá, escribe en el bucket; ADR 0022)
+	$(NUBE) $(PY) -m pipeline.operar retroactivo
 
 subir:              ## make subir MES=202007 [ARCHIVO=ruta.csv]: dispara el pipeline
 	gcloud storage cp $(or $(ARCHIVO),work/simulacion/input/$(MES).csv) gs://$(call out,bucket_entrada)/input/$(MES).csv

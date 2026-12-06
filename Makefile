@@ -2,7 +2,7 @@
 # (o los que digan las variables EYF_ENTRADA/EYF_DATOS/EYF_MODELOS/EYF_SALIDAS).
 PY := .venv/bin/python
 
-.PHONY: test test-todo sembrar publicar-base simular reset reprocesar estado tablero
+.PHONY: test test-todo sembrar publicar-base retroactivo simular reset reprocesar estado tablero
 
 test:               ## tests rápidos (sin data/)
 	$(PY) -m pytest -q -m "not datos"
@@ -15,6 +15,9 @@ sembrar:            ## historia 2019 + input/ simulados 202001–202006 (desde d
 
 publicar-base:      ## los 9 LightGBM de experimentos/base/ al catálogo como base_lgbm@v1 (ADR 0019)
 	$(PY) -m fabrica.publicar_base
+
+retroactivo:        ## puntúa 201911 y 201912 para el reporte (una vez, antes de simular; ADR 0022)
+	$(PY) -m pipeline.operar retroactivo
 
 simular:            ## procesa 202001 → 202006 de a uno
 	$(PY) -m pipeline.operar simular

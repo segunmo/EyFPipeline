@@ -37,6 +37,7 @@ En orden:
 | `make test` | tests rápidos, sin datos | ~20 s |
 | `make sembrar` | historia 2019 en `work/local/datos` + `work/simulacion/input/202001..06.csv` | ~1 min |
 | `make publicar-base` | los 9 LightGBM de `experimentos/base/` al catálogo (`base_lgbm@v1`), verificando sus sha256 y sus features | segundos |
+| `make retroactivo` | puntúa 201911 y 201912 para que el reporte los mida (una vez, antes de `simular` y después de cada `reset`; ADR 0022) | ~3 min por mes |
 | `make simular` | procesa 202001 → 202006 de a uno | ~3 min por mes |
 | `make estado` | qué meses están `ok`, `fallido` o en curso, y cuánto tardaron | — |
 | `make tablero` | abre `work/local/salidas/reporte/index.html` | — |
