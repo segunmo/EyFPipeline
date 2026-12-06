@@ -22,7 +22,7 @@ def test_tres_meses(mundo):
     assert set(maduras["foto_mes"]) == {202001}            # 202001 madura recién con 202003
     assert set(maduras["estrategia"]) == {"base_9s", "base_1s"}
     html = mundo.ruta_reporte("index.html").read_text(encoding="utf-8")
-    assert "Resultados con clase" in html and "202003" in html
+    assert "Resultados por estrategia" in html and "202003" in html
     curvas = pd.read_csv(mundo.ruta_reporte("curvas.csv"))       # dato nuevo del paso madurar
     assert set(curvas["foto_mes"]) == {202001} and curvas["envios"].iloc[0] == 0
     drift = pd.read_csv(mundo.ruta_reporte("drift.csv"))
