@@ -91,3 +91,36 @@ def test_publicar_base_rechaza_un_modelo_cambiado(almacenes_tmp, tmp_path):
         f.write("\n")
     with pytest.raises(ValueError, match="trial7_seed2026.txt"):
         publicar_base(almacenes_tmp.modelos, copia, "v1")
+
+
+def test_fe_que_necesita_un_archivo_que_el_modelo_no_trae(almacenes_tmp, archivo, tmp_path):
+    """Un modelo de Bayesian Ridge sin imputador no sirve: su FE no se puede calcular (ADR 0022)."""
+    publicar_modelo(almacenes_tmp.modelos, _manifiesto(archivo, fe_version="bayesian-ridge-v4"),
+                    {archivo.name: archivo})
+    with pytest.raises(ModeloInvalido, match="imputador.joblib"):
+        cargar_modelo(almacenes_tmp.modelos, "prueba@v1", tmp_path / "bajado")
+
+
+def test_publicar_br_real(almacenes_tmp, tmp_path):
+    """Los 9 modelos y el imputador de experimentos/bayesian_ridge/ (en git) se publican y se cargan."""
+    from comun import config
+    from fabrica.publicar_base import publicar_base
+    publicar_base(almacenes_tmp.modelos, config.BR_EQUIPO, "v1", modelo="br")
+    m, rutas = cargar_modelo(almacenes_tmp.modelos, "br_lgbm@v1", tmp_path / "b")
+    assert m.fe_version == "bayesian-ridge-v4" and len(rutas) == 10 and "imputador.joblib" in rutas
+    assert m.semillas == config.SEMILLAS_BASE and m.meses_ajuste == list(range(201903, 201911))
+    assert len(m.features) == 3026 and m.params["trial"] == 27
+
+
+def test_publicar_br_rechaza_un_imputador_cambiado(almacenes_tmp, tmp_path):
+    """El imputador es un pickle: solo se publica el que se revisó (su sha256 en referencia/)."""
+    import shutil
+
+    from comun import config
+    from fabrica.publicar_base import publicar_base
+    copia = tmp_path / "br"
+    shutil.copytree(config.BR_EQUIPO, copia, ignore=shutil.ignore_patterns("*.ipynb", "diagnostico_fe"))
+    with open(copia / "imputador.joblib", "ab") as f:
+        f.write(b"\0")
+    with pytest.raises(ValueError, match="imputador.joblib"):
+        publicar_base(almacenes_tmp.modelos, copia, "v1", modelo="br")

@@ -87,7 +87,8 @@ def _mes_de(rel: str) -> int:
 
 def reset(al: Almacenes) -> int:
     borrados = 0
-    for tipo in ("crudo", "reparado", "clase"):
+    # imputado: los meses de 2020 de la historia imputada (ADR 0022); los de 2019 se conservan.
+    for tipo in ("crudo", "reparado", "clase", "imputado"):
         for rel in al.datos.listar(f"historia/{tipo}/"):
             if _mes_de(rel) >= PRIMER_MES_PRODUCCION:
                 al.datos.borrar(rel)

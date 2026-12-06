@@ -55,3 +55,5 @@ Pedro dejó un baseline nuevo en `experimentos/base/` (commit `87a473f`): un FE 
 - HANDOFF §4.1: el baseline vigente del pipeline es el de `experimentos/base/`. `docs/baseline/` queda como el baseline del colaborativo.
 - La simulación y `docs/arquitectura.md` cambian en el paso `features` (lee toda la historia) y en los nombres de los modelos y las estrategias.
 - Que los `.txt` estén en git es una excepción ya anotada (Q6). Los modelos nuevos que publique la fábrica van al bucket, no a git.
+
+**Nota (2026-12-06):** el ADR 0022 modifica el punto 1: cada modelo declara su FE y puede haber estrategias con FE distintos (Bayesian Ridge). El resto de este ADR sigue vigente.

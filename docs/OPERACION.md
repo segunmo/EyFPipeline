@@ -34,12 +34,13 @@ Crean, cambian o borran cosas en el proyecto:
 
 | Comando | Qué hace |
 |---|---|
-| `make levantar` | bootstrap, registry, imagen, el resto de la infra, la siembra de 2019 y los modelos del baseline |
+| `make levantar` | bootstrap, registry, imagen, el resto de la infra, la siembra de 2019 y los modelos (base y Bayesian Ridge) |
 | `make imagen` | construye la imagen con Cloud Build y hace que el job la use. Va **después de cada cambio de código**: Cloud Run fija la imagen al desplegar |
 | `make subir MES=202007 [ARCHIVO=ruta.csv]` | sube el mes y **dispara el pipeline** |
 | `make simular-nube` | sube 202001 → 202006 de a uno, espera el `ok` de cada uno y frena en el primero que no termina bien |
 | `make reprocesar-nube MES=202003` | libera el ledger y relanza el job (sin volver a subir el archivo) |
-| `make reset-nube` | vuelve los datos a 2019 (borra todo lo de 2020; no toca los modelos) |
+| `make publicar-br-nube` | publica `br_lgbm@v1` (los 9 LightGBM y el imputador de `experimentos/bayesian_ridge/`, ADR 0022) en el bucket de modelos. Una sola vez; `make levantar` ya lo hace |
+| `make reset-nube` | vuelve los datos a 2019 (borra todo lo de 2020, también la historia imputada de 2020; no toca los modelos) |
 | `make destruir` | borra toda la infra menos el bucket de modelos y el estado de Terraform |
 | `make entrenar ETAPA=<etapa>` | un job de Cloud Batch en una VM spot, con la misma imagen |
 
@@ -50,7 +51,8 @@ Crean, cambian o borran cosas en el proyecto:
 - **Subí un archivo con otro nombre** (`notas.txt`, `202007 (1).csv`). El workflow lo ignora y lo deja en su log. No corre nada.
 - **Subí dos veces el mismo mes.** El segundo job ve el ledger y termina sin hacer nada (ADR 0004). Si el archivo nuevo es una corrección, `make reprocesar-nube`.
 - **Un mes tardó demasiado.** El presupuesto es de 15 min desde la subida, y el trabajo planificado tiene que terminar en 12 (ADR 0018; los umbrales están en `pipeline/produccion.yaml`, sección `tiempo`). El reporte marca `SIN MARGEN` arriba de 12 min y `SUPERA 15 MIN` arriba de 15, y la columna `uso` muestra, por ejemplo, "4:57 de 15:00". En "Segundos por paso" se ve cuál fue el paso lento: hoy los que pesan son `features` y `puntuar`. Un mes reprocesado mide solo el job, no la espera desde la subida original.
-- **Dos corridas dan huellas distintas.** Comparalas dentro de la misma plataforma: la nube (linux/amd64) y una Mac (arm64) difieren un poco en `hist_pendiente`, y eso es esperado (ADR 0021). `metricas/huellas_fe/foto_mes=<m>.json` tiene el sha256 de cada columna de las features y dice en cuáles está la diferencia.
+- **Falla `imputar` con "no coincide con el sha256"** o **"no existe en el catálogo" para `br_lgbm@v1`**. Falta publicar el modelo (`make publicar-br-nube`) o el imputador del bucket no es el revisado. Si no hay tiempo de arreglarlo, sacar `br_9s` de `produccion.yaml` y `make imagen`: el base no lo necesita.
+- **Dos corridas dan huellas distintas.** Comparalas dentro de la misma plataforma: la nube (linux/amd64) y una Mac (arm64) difieren un poco en `hist_pendiente`, y eso es esperado (ADR 0021). `metricas/huellas_fe/foto_mes=<m>/<fe>.json` (una por FE) tiene el sha256 de cada columna de las features y dice en cuáles está la diferencia.
 
 ## 4. La clase, paso a paso
 
@@ -63,6 +65,8 @@ Crean, cambian o borran cosas en el proyecto:
 | `puntuar` | ~1 min | los 9 LightGBM de `base_lgbm@v1` |
 | Resto de los pasos | ~20 s | |
 | **Total por mes** | **3,5 – 5 min** (estimado 5–6 min en 202009) | el margen es de 12 min y el límite, de 15 |
+
+**Con `br_9s` (ADR 0022) esto cambia y todavía no se midió en la nube.** En la M4 (2026-12-06), el job pasó de 130–191 s a 310–436 s: `features` calcula dos FE (161–287 s), `puntuar` corre 18 modelos (~2 min) e `imputar` tarda ~7 s, salvo la primera vez, que imputa también 2019 (~1 min). Para 202009 se estiman ~11 min en total, contra un margen de 12: medirlo con `make simular-nube` antes de la clase (T6). Si no entra, el primer recorte es sacar `base_1s` de `produccion.yaml`.
 
 **Antes de la clase (el día anterior):**
 1. El corte de envíos tiene que estar definido (Q3 de `TASKS.md`). Si sigue el provisorio, el reporte lo muestra en el recuadro `PENDIENTE`.

@@ -7,7 +7,7 @@ Layout en el almacén de modelos:
 Por qué el manifiesto: producción no puede "darse cuenta" de que un modelo se entrenó con otras
 features o con meses prohibidos. El manifiesto lo dice, y cargar_modelo se niega a usarlo si:
 - algún archivo no tiene el sha256 publicado (alguien lo pisó o se corrompió),
-- su fe_version no es la del módulo de features actual (una feature se calcularía distinto),
+- su fe_version no es uno de los FE que producción sabe calcular (FES; ADR 0022),
 - algún mes de ajuste no es de 2019 (regla de la consigna).
 Las versiones no se pisan: un modelo nuevo es una versión nueva.
 """
@@ -16,9 +16,14 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from comun.almacen import Almacen
-from comun.features import FE_VERSION
+from comun import features, features_br
 from comun.huellas import huella_archivo
 from comun.meses import verificar_mes_historia
+
+
+# Los FE que producción sabe calcular (ADR 0022) → el archivo extra que necesitan del modelo
+# (None si no necesitan ninguno). Un modelo con otro fe_version no se carga.
+FES = {features.FE_VERSION: None, features_br.FE_VERSION: features_br.ARCHIVO_IMPUTADOR}
 
 
 class ModeloInvalido(Exception):
@@ -70,25 +75,36 @@ def publicar_modelo(modelos: Almacen, manifiesto: Manifiesto, archivos: dict[str
     modelos.escribir_bytes(carpeta + "manifest.json", manifiesto.a_json())
 
 
-def cargar_modelo(modelos: Almacen, ref: str, destino: Path) -> tuple[Manifiesto, dict[str, Path]]:
-    """Baja `<id>@<version>` a `destino` y verifica el manifiesto. Devuelve (manifiesto, rutas)."""
+def leer_manifiesto(modelos: Almacen, ref: str) -> Manifiesto:
+    """El manifiesto de `<id>@<version>`, verificado (FE conocido, meses de 2019), sin bajar archivos."""
     modelo_id, version = _separar(ref)
     carpeta = _carpeta(modelo_id, version)
     if not modelos.existe(carpeta + "manifest.json"):
         raise ModeloInvalido(f"{ref}: no existe en el catálogo")
     m = Manifiesto.desde_json(modelos.leer_bytes(carpeta + "manifest.json"))
-    if m.fe_version != FE_VERSION:
-        raise ModeloInvalido(f"{ref}: fe_version {m.fe_version!r} distinta de la actual {FE_VERSION!r}")
+    if m.fe_version not in FES:
+        raise ModeloInvalido(f"{ref}: fe_version {m.fe_version!r} desconocida (se conocen {sorted(FES)})")
+    archivo_fe = FES[m.fe_version]
+    if archivo_fe is not None and archivo_fe not in m.archivos:
+        raise ModeloInvalido(f"{ref}: el FE {m.fe_version} necesita {archivo_fe} y el modelo no lo trae")
     for mes in m.meses_ajuste:
         try:
             verificar_mes_historia(mes)
         except ValueError as e:
             raise ModeloInvalido(f"{ref}: mes de ajuste {mes} prohibido ({e})") from e
-    destino = Path(destino) / modelo_id / version
-    rutas = {}
-    for nombre, sha in m.archivos.items():
-        ruta = modelos.bajar(carpeta + nombre, destino / nombre)
-        if huella_archivo(ruta) != sha:
-            raise ModeloInvalido(f"{ref}: {nombre} no coincide con el sha256 del manifiesto")
-        rutas[nombre] = ruta
-    return m, rutas
+    return m
+
+
+def bajar_archivo(modelos: Almacen, ref: str, m: Manifiesto, nombre: str, destino: Path) -> Path:
+    """Baja un archivo del modelo y verifica su sha256 contra el manifiesto."""
+    modelo_id, version = _separar(ref)
+    ruta = modelos.bajar(_carpeta(modelo_id, version) + nombre, Path(destino) / modelo_id / version / nombre)
+    if huella_archivo(ruta) != m.archivos[nombre]:
+        raise ModeloInvalido(f"{ref}: {nombre} no coincide con el sha256 del manifiesto")
+    return ruta
+
+
+def cargar_modelo(modelos: Almacen, ref: str, destino: Path) -> tuple[Manifiesto, dict[str, Path]]:
+    """Baja `<id>@<version>` a `destino` y verifica el manifiesto. Devuelve (manifiesto, rutas)."""
+    m = leer_manifiesto(modelos, ref)
+    return m, {nombre: bajar_archivo(modelos, ref, m, nombre, destino) for nombre in m.archivos}

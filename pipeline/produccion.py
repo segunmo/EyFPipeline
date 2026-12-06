@@ -2,10 +2,12 @@
 
 Corre en orden, cada paso cronometrado y con una línea de log:
 
-  reclamar → validar_entrada → reparar → agregar_historia → reconstruir_clase → features →
-  drift → puntuar → elegir → madurar → reporte → cerrar
+  reclamar → validar_entrada → reparar → agregar_historia → reconstruir_clase → imputar →
+  features → drift → puntuar → elegir → madurar → reporte → cerrar
 
 - reclamar: el ledger garantiza que el mes se procese una sola vez (ADR 0004).
+- Cada estrategia usa modelos de un FE (ADR 0022): el mes calcula solo los FE que usan las
+  estrategias activas, una vez cada uno. `imputar` solo trabaja si alguna usa Bayesian Ridge.
 - Si un paso falla, el ledger queda `fallido` con el paso y el error, y el job sale con 1.
   La salida (`output/churn_<m>.csv`) se escribe recién después de puntuar todas las estrategias.
 - Todo se lee y escribe a través de los almacenes (carpetas locales o gs://, ADR 0016):
@@ -28,7 +30,8 @@ import pandas as pd
 
 from comun import config
 from comun.almacen import Almacen, Almacenes, almacenes_desde_entorno
-from comun.catalogo import cargar_modelo
+from comun import features_br
+from comun.catalogo import FES, bajar_archivo, cargar_modelo, leer_manifiesto
 from comun.clase import clase_ternaria
 from comun.features import FE_VERSION, calcular_features, huellas_columnas
 from comun.meses import PRIMER_MES, sumar_meses, verificar_mes_produccion
@@ -115,25 +118,93 @@ def _meses_hasta(m: int) -> list[int]:
     return meses
 
 
-def _features(ctx):
-    """Baja la historia reparada de 201901 a m (nunca meses posteriores: si se reprocesa un mes
-    del medio, no puede ver el futuro) y calcula el FE del equipo para m. Los hist_* usan toda la
-    historia del cliente (ADR 0019), por eso no alcanza con m−2 y m−1."""
+def _fe_por_estrategia(ctx) -> dict[str, str]:
+    """El FE de cada estrategia, leído de los manifiestos de sus modelos (sin bajar los modelos).
+
+    Una estrategia que mezcla modelos de FE distintos no tiene un único juego de features para
+    puntuar: el mes falla (ADR 0022)."""
+    if "fe" not in ctx:
+        al, cfg = ctx["al"], ctx["cfg"]
+        manifiestos = {ref: leer_manifiesto(al.modelos, ref) for e in cfg.estrategias.values() for ref in e.modelos}
+        ctx["manifiestos"], ctx["fe"] = manifiestos, {}
+        for e in cfg.estrategias.values():
+            fes = {manifiestos[ref].fe_version for ref in e.modelos}
+            if len(fes) != 1:
+                raise ValueError(f"{e.id}: mezcla modelos de FE distintos {sorted(fes)}")
+            ctx["fe"][e.id] = fes.pop()
+    return ctx["fe"]
+
+
+def _historia_imputada(huella: str, mes: int) -> str:
+    """Un mes imputado. La carpeta lleva la huella del imputador: uno nuevo no lee meses de otro."""
+    return f"historia/imputado/{huella[:16]}/foto_mes={mes}/data.parquet"
+
+
+def _imputar(ctx):
+    """Para los FE que lo necesitan (hoy, Bayesian Ridge): imputa el mes m y lo guarda, y completa
+    los meses de 201901 a m−1 que todavía no estén imputados con este imputador (la primera vez).
+
+    El imputador es fijo y trabaja fila por fila, así que imputar cada mes una vez y guardarlo da
+    lo mismo que imputar toda la historia en cada corrida (ADR 0022). El mes m se imputa siempre:
+    si se reprocesa con un archivo corregido, su versión reparada cambió."""
     m, al, trabajo = ctx["mes"], ctx["al"], ctx["trabajo"]
-    rutas = [al.datos.bajar(_historia(x), trabajo / "historia" / f"{x}.parquet") for x in _meses_hasta(m)]
-    con = duckdb.connect()
-    try:
-        con.execute("SET enable_progress_bar = false")
-        lista = ", ".join(f"'{r.as_posix()}'" for r in rutas)
-        # union_by_name: un mismo tipo puede llegar como int en un mes y float en otro (nulos)
-        con.execute(f"CREATE VIEW historia AS SELECT * FROM read_parquet([{lista}], union_by_name=true)")
-        ctx["features"] = calcular_features(con, "historia", [m])
-    finally:
-        con.close()
-    # Huella de cada columna: compara corridas y máquinas columna por columna (T3: la nube y la
-    # M4 dieron salidas distintas y hay que saber en qué features).
-    huellas = {"fe_version": FE_VERSION, "columnas": huellas_columnas(ctx["features"])}
-    al.datos.escribir_bytes(f"metricas/huellas_fe/foto_mes={m}.json", json.dumps(huellas).encode())
+    ctx["imputado"] = {}
+    for fe_version in sorted(set(_fe_por_estrategia(ctx).values())):
+        archivo = FES[fe_version]
+        if archivo is None:
+            continue
+        # Todos los modelos activos de este FE tienen que traer el mismo imputador.
+        refs = sorted(ref for ref, man in ctx["manifiestos"].items() if man.fe_version == fe_version)
+        huellas = {ctx["manifiestos"][ref].archivos[archivo] for ref in refs}
+        if len(huellas) != 1:
+            raise ValueError(f"{fe_version}: los modelos {refs} traen imputadores distintos")
+        huella = huellas.pop()
+        ruta = bajar_archivo(al.modelos, refs[0], ctx["manifiestos"][refs[0]], archivo, trabajo / "modelos")
+        art = features_br.cargar_imputador(ruta)  # recién después de verificar el sha256
+        rutas = []
+        for x in _meses_hasta(m):
+            rel = _historia_imputada(huella, x)
+            if x == m or not al.datos.existe(rel):
+                con = duckdb.connect()
+                try:
+                    reparado = al.datos.bajar(_historia(x), trabajo / "reparado" / f"{x}.parquet")
+                    con.execute(f"CREATE VIEW mes AS SELECT * FROM read_parquet('{reparado.as_posix()}')")
+                    _escribir_parquet(al.datos, rel, features_br.imputar_mes(con, "mes", x, art))
+                finally:
+                    con.close()
+            rutas.append(al.datos.bajar(rel, trabajo / "imputado" / fe_version / f"{x}.parquet"))
+        ctx["imputado"][fe_version] = rutas
+
+
+def _features(ctx):
+    """Calcula, para el mes m, cada FE que usan las estrategias activas (ADR 0022).
+
+    - equipo-v2: sobre la historia reparada de 201901 a m (nunca meses posteriores: si se
+      reprocesa un mes del medio, no puede ver el futuro). Los hist_* usan toda la historia del
+      cliente (ADR 0019), por eso no alcanza con m−2 y m−1.
+    - bayesian-ridge-v4: lo mismo, sobre la historia imputada que dejó el paso `imputar`.
+    """
+    m, al, trabajo = ctx["mes"], ctx["al"], ctx["trabajo"]
+    ctx["features"] = {}
+    for fe_version in sorted(set(_fe_por_estrategia(ctx).values())):
+        if fe_version == FE_VERSION:
+            rutas = [al.datos.bajar(_historia(x), trabajo / "historia" / f"{x}.parquet") for x in _meses_hasta(m)]
+            calcular = calcular_features
+        else:
+            rutas, calcular = ctx["imputado"][fe_version], features_br.calcular_features_br
+        con = duckdb.connect()
+        try:
+            con.execute("SET enable_progress_bar = false")
+            lista = ", ".join(f"'{r.as_posix()}'" for r in rutas)
+            # union_by_name: un mismo tipo puede llegar como int en un mes y float en otro (nulos)
+            con.execute(f"CREATE VIEW historia AS SELECT * FROM read_parquet([{lista}], union_by_name=true)")
+            ctx["features"][fe_version] = calcular(con, "historia", [m])
+        finally:
+            con.close()
+        # Huella de cada columna: compara corridas y máquinas columna por columna (T3: la nube y
+        # la M4 dieron salidas distintas y hay que saber en qué features). Una por FE.
+        huellas = {"fe_version": fe_version, "columnas": huellas_columnas(ctx["features"][fe_version])}
+        al.datos.escribir_bytes(f"metricas/huellas_fe/foto_mes={m}/{fe_version}.json", json.dumps(huellas).encode())
 
 
 def _drift(ctx):
@@ -150,9 +221,9 @@ def _drift(ctx):
 
 def _puntuar(ctx):
     m, al, cfg = ctx["mes"], ctx["al"], ctx["cfg"]
-    features = ctx["features"]
     cargados, ctx["scores"] = {}, {}
     for e in cfg.estrategias.values():
+        features = ctx["features"][_fe_por_estrategia(ctx)[e.id]]  # las del FE de sus modelos
         for ref in e.modelos:
             if ref not in cargados:  # dos estrategias con el mismo modelo lo bajan una sola vez
                 cargados[ref] = cargar_modelo(al.modelos, ref, ctx["trabajo"] / "modelos")
@@ -249,7 +320,7 @@ def _reporte(ctx):
 
 PASOS = [("validar_entrada", _validar_entrada), ("reparar", _reparar),
          ("agregar_historia", _agregar_historia), ("reconstruir_clase", _reconstruir_clase),
-         ("features", _features), ("drift", _drift), ("puntuar", _puntuar), ("elegir", _elegir),
+         ("imputar", _imputar), ("features", _features), ("drift", _drift), ("puntuar", _puntuar), ("elegir", _elegir),
          ("madurar", _madurar), ("reporte", _reporte)]
 
 

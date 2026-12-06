@@ -17,9 +17,9 @@
 -->
 <script id="tiempos" type="application/json">
 {
-  "fuente": "work/local/datos/corridas/ — make simular 202001–06 con el FE equipo-v2 y los 9 modelos de experimentos/base/ en una MacBook M4; promedio de los 6 meses (crece ~10 s por mes de historia en features)",
-  "medido_el": "2026-12-05",
-  "nota": "En Cloud Run todavía no se midió un mes real (T3). Las latencias de la nube y los pasos reclamar y cerrar son estimaciones.",
+  "fuente": "corridas/ de make simular 202001–06 en almacenes aparte, con las 3 estrategias de produccion.yaml (base_9s, base_1s y br_9s: dos FE) en una MacBook M4; promedio de los 6 meses (features crece ~25 s por mes de historia)",
+  "medido_el": "2026-12-06",
+  "nota": "Tiempos locales (M4). En Cloud Run el base solo dio un job parecido al local (ADR 0020); con los dos FE todavía no se midió en la nube (T6). Las latencias de la nube y los pasos reclamar y cerrar son estimaciones. imputar promedia 202001, que imputa además los 12 meses de 2019 (64 s), con el resto (~7 s).",
   "limites_s": {
     "limite": 900,
     "margen": 720,
@@ -34,16 +34,17 @@
   },
   "pasos_s": {
     "reclamar": 0.2,
-    "validar_entrada": 5.41,
-    "reparar": 0.74,
-    "agregar_historia": 1.17,
+    "validar_entrada": 5.54,
+    "reparar": 0.85,
+    "agregar_historia": 1.15,
     "reconstruir_clase": 0.49,
-    "features": 93.85,
-    "drift": 2.33,
-    "puntuar": 51.84,
-    "elegir": 0.28,
-    "madurar": 1.3,
-    "reporte": 0.4,
+    "imputar": 17.42,
+    "features": 221.54,
+    "drift": 2.4,
+    "puntuar": 121.81,
+    "elegir": 0.31,
+    "madurar": 2.5,
+    "reporte": 0.62,
     "cerrar": 0.3
   },
   "pasos_estimados": [
@@ -76,7 +77,8 @@
     "0018": {"archivo": "0018-tiempo-hasta-15-min-por-mes.md", "titulo": "Tiempo: hasta 15 min por mes, con 12 de trabajo planificado", "estado": "Aceptado"},
     "0019": {"archivo": "0019-produccion-usa-el-fe-y-los-modelos-de-experimentos-base.md", "titulo": "Producción usa el FE y los modelos de experimentos/base/", "estado": "Aceptado"},
     "0020": {"archivo": "0020-produccion-sigue-en-un-cloud-run-job-de-8-vcpu.md", "titulo": "Producción sigue en un Cloud Run Job de 8 vCPU y 32 GiB", "estado": "Aceptado"},
-    "0021": {"archivo": "0021-las-huellas-se-comparan-en-la-misma-plataforma.md", "titulo": "Las huellas se comparan dentro de la misma plataforma (referencia: linux/amd64)", "estado": "Aceptado"}
+    "0021": {"archivo": "0021-las-huellas-se-comparan-en-la-misma-plataforma.md", "titulo": "Las huellas se comparan dentro de la misma plataforma (referencia: linux/amd64)", "estado": "Aceptado"},
+    "0022": {"archivo": "0022-cada-modelo-declara-su-fe-bayesian-ridge-como-retadora.md", "titulo": "Cada modelo declara su FE; Bayesian Ridge como estrategia retadora", "estado": "Aceptado"}
   },
   "zonas": [
     {"id": "laptop", "titulo": "Laptop de un integrante", "x": 20, "y": 120, "w": 220, "h": 190, "estilo": "afuera"},
@@ -117,12 +119,12 @@
      "cuenta": "sa_workflow", "permisos": []},
     {"id": "job", "cat": "computo", "tipo": "Cloud Run Job", "titulo": "produccion", "sub": "python -m pipeline.produccion <mes> · 8 vCPU · 32 GiB · timeout 1800 s",
      "x": 1170, "y": 80, "w": 500, "h": 400, "nombre": "produccion",
-     "que": "Procesa el mes de punta a punta en 12 pasos cronometrados (ADR 0007). `task_count = 1`, 8 vCPU y 32 GiB (`job_cpu`, `job_memoria`), timeout de 1800 s como red de seguridad y `max_retries = 0`: un fallido no se reintenta solo. Usa la imagen `eyf:latest` de Artifact Registry. Las variables `EYF_ENTRADA`, `EYF_DATOS`, `EYF_MODELOS` y `EYF_SALIDAS` apuntan a los buckets. DuckDB y LightGBM trabajan sobre copias en `/tmp`, que en Cloud Run vive en memoria (ADR 0016).",
+     "que": "Procesa el mes de punta a punta en 13 pasos cronometrados (ADR 0007). `task_count = 1`, 8 vCPU y 32 GiB (`job_cpu`, `job_memoria`), timeout de 1800 s como red de seguridad y `max_retries = 0`: un fallido no se reintenta solo. Usa la imagen `eyf:latest` de Artifact Registry. Las variables `EYF_ENTRADA`, `EYF_DATOS`, `EYF_MODELOS` y `EYF_SALIDAS` apuntan a los buckets. DuckDB y LightGBM trabajan sobre copias en `/tmp`, que en Cloud Run vive en memoria (ADR 0016).",
      "recurso": "produccion", "terraform": ["google_cloud_run_v2_job.produccion"], "archivos": ["infra/terraform/main/job.tf", "infra/terraform/main/variables.tf", "pipeline/produccion.py"], "adr": ["0001", "0004", "0007", "0016", "0018"],
      "cuenta": "sa_produccion", "permisos": []},
     {"id": "datos", "cat": "almacen", "tipo": "Bucket", "titulo": "<prefijo>-datos", "sub": "la «base de datos»",
      "x": 1170, "y": 570, "w": 160, "h": 100, "nombre": "datos",
-     "que": "La base de datos del pipeline: `historia/{crudo,reparado,clase}/foto_mes=…/` (Parquet por mes, leído con DuckDB), `historia/esquema.json`, `ledger/<mes>.json`, `reparaciones/`, `scores/foto_mes=…/estrategia=…/`, `metricas/{drift,maduras}` y `corridas/<mes>/<sello>.json`. 2019 entra una sola vez con `make sembrar-nube`.",
+     "que": "La base de datos del pipeline: `historia/{crudo,reparado,clase}/foto_mes=…/` (Parquet por mes, leído con DuckDB), `historia/imputado/<huella>/foto_mes=…/` (la historia imputada del FE Bayesian Ridge, ADR 0022), `historia/esquema.json`, `ledger/<mes>.json`, `reparaciones/`, `scores/foto_mes=…/estrategia=…/`, `metricas/{drift,maduras}` y `corridas/<mes>/<sello>.json`. 2019 entra una sola vez con `make sembrar-nube`.",
      "recurso": "<prefijo>-datos", "terraform": ["google_storage_bucket.b[\"datos\"]"], "archivos": ["infra/terraform/main/buckets.tf"], "adr": ["0002", "0004", "0006", "0016"],
      "permisos": [{"texto": "`sa-produccion`: `roles/storage.objectAdmin`", "tf": "google_storage_bucket_iam_member.produccion_rw"},
                   {"texto": "`sa-fabrica`: `roles/storage.objectAdmin`", "tf": "google_storage_bucket_iam_member.fabrica_datos"}]},
@@ -235,15 +237,18 @@
     {"id": "reconstruir_clase", "funcion": "_reconstruir_clase", "archivo": "comun/clase.py",
      "que": "Con el mes nuevo se conoce BAJA_1 de m−1 y la clase completa de m−2. Escribe `historia/clase` de m−2, m−1 y m.",
      "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "historia/clase/foto_mes=…/"}], "adr": ["0002"]},
+    {"id": "imputar", "funcion": "_imputar", "archivo": "comun/features_br.py",
+     "que": "Solo si alguna estrategia usa el FE Bayesian Ridge (`br_9s`, ADR 0022). Baja el `imputador.joblib` del modelo (verificando su sha256: es un pickle), corrige el mes, marca cada faltante (`<col>_missing`) y los imputa con el imputador de Pedro, sin reajustarlo. Guarda el mes en `historia/imputado/<huella del imputador>/`: los meses anteriores ya están y no se recalculan (el imputador trabaja fila por fila). Unos 3 s por mes.",
+     "toca": [{"nodo": "modelos", "modo": "lee", "ruta": "catalogo/br_lgbm/v1/imputador.joblib"}, {"nodo": "datos", "modo": "lee", "ruta": "historia/reparado/foto_mes=<m>/"}, {"nodo": "datos", "modo": "escribe", "ruta": "historia/imputado/<huella>/foto_mes=<m>/"}], "adr": ["0022"]},
     {"id": "features", "funcion": "_features", "archivo": "comun/features.py",
-     "que": "Baja toda la historia reparada, de 201901 a m, y calcula el FE del equipo (`equipo-v2`, 1.514 columnas) con DuckDB: lags, deltas, negocio, macro y los `hist_*` sobre toda la historia del cliente. Es el mismo código que usa la fábrica. Si falta un mes de la historia o el macro del mes, falla. Deja el sha256 de cada columna en `metricas/huellas_fe/`, para comparar corridas (ADR 0021).",
-     "toca": [{"nodo": "datos", "modo": "lee", "ruta": "historia/reparado/ (201901 … m)"}, {"nodo": "datos", "modo": "escribe", "ruta": "metricas/huellas_fe/foto_mes=<m>.json"}], "adr": ["0009", "0016", "0019", "0021"]},
+     "que": "Calcula cada FE que usan las estrategias activas, una vez cada uno (ADR 0022). `equipo-v2` (1.514 columnas): baja toda la historia reparada, de 201901 a m, y calcula con DuckDB lags, deltas, negocio, macro y los `hist_*` sobre toda la historia del cliente. `bayesian-ridge-v4` (3.026 columnas): la misma lógica sobre la historia imputada, más una marca de faltante por columna derivada. Es el mismo código que usa la fábrica. Si falta un mes de la historia o el macro del mes, falla. Deja el sha256 de cada columna, por FE, en `metricas/huellas_fe/`, para comparar corridas (ADR 0021).",
+     "toca": [{"nodo": "datos", "modo": "lee", "ruta": "historia/{reparado,imputado}/ (201901 … m)"}, {"nodo": "datos", "modo": "escribe", "ruta": "metricas/huellas_fe/foto_mes=<m>/<fe>.json"}], "adr": ["0009", "0016", "0019", "0021", "0022"]},
     {"id": "drift", "funcion": "_drift", "archivo": "pipeline/drift.py",
      "que": "PSI de cada variable contra 201912 (el último mes sembrado) y contra el mes anterior.",
      "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "metricas/drift/foto_mes=<m>/"}], "adr": []},
     {"id": "puntuar", "funcion": "_puntuar", "archivo": "pipeline/estrategias/",
-     "que": "Cada estrategia de `produccion.yaml` puntúa a todos los clientes. Cada modelo se baja una vez y se verifica su manifiesto (sha256, `fe_version`, meses de ajuste). Con los 9 modelos de 1.067 árboles tarda alrededor de 1 minuto.",
-     "toca": [{"nodo": "modelos", "modo": "lee", "ruta": "catalogo/<id>/<version>/"}, {"nodo": "datos", "modo": "escribe", "ruta": "scores/foto_mes=<m>/estrategia=…/"}], "adr": ["0010", "0011"]},
+     "que": "Cada estrategia de `produccion.yaml` puntúa a todos los clientes con las features del FE de sus modelos: `base_9s` y `base_1s` con `equipo-v2`, `br_9s` con `bayesian-ridge-v4` (retadora, ADR 0022). Cada modelo se baja una vez y se verifica su manifiesto (sha256, `fe_version`, meses de ajuste). Con los 9 modelos de 1.067 árboles del base tarda alrededor de 1 minuto; los 9 de 1.248 de Bayesian Ridge suman otro tanto (estimado).",
+     "toca": [{"nodo": "modelos", "modo": "lee", "ruta": "catalogo/<id>/<version>/"}, {"nodo": "datos", "modo": "escribe", "ruta": "scores/foto_mes=<m>/estrategia=…/"}], "adr": ["0010", "0019", "0022"]},
     {"id": "elegir", "funcion": "_elegir", "archivo": "pipeline/produccion.py",
      "que": "La campeona de `produccion.yaml` define `probabilidad`, `enviar` y `ranking` en la salida del mes.",
      "toca": [{"nodo": "salidas", "modo": "escribe", "ruta": "output/churn_<m>.csv"}], "adr": ["0010"]},
@@ -542,7 +547,7 @@ for (const a of A.aristas) {
 }
 
 const gNodo = {}, gPaso = {}, posPaso = {};
-const COLS = [1185, 1345, 1505], FILAS_Y = [160, 232, 304, 376], PW = 150, PH = 56;
+const COLS = [1185, 1345, 1505], FILAS_Y = [160, 214, 268, 322, 376], PW = 150, PH = 48;
 let resumenJob, pasosJob, llenoJob, estadoJobTxt;
 
 for (const n of A.nodos) {
@@ -563,7 +568,7 @@ function dibujarJob(n) {
   texto(g, n.x + 18, n.y + 52, n.titulo, "n-titulo grande izq");
   texto(g, n.x + 18, n.y + 72, n.sub, "n-sub izq");
   const cx = n.x + n.w / 2;
-  // Vista lejana: un resumen. Vista cercana (zoom): los 12 pasos.
+  // Vista lejana: un resumen. Vista cercana (zoom): los 13 pasos.
   resumenJob = el("g", {}, g);
   texto(resumenJob, cx, n.y + 180, String(PASOS.length), "resumen-num").setAttribute("text-anchor", "middle");
   texto(resumenJob, cx, n.y + 208, "pasos: acercate (rueda o +) para verlos", "resumen-txt").setAttribute("text-anchor", "middle");
@@ -783,8 +788,8 @@ const MES = 202007;
 const ESCENARIOS = {
   normal: {
     titulo: "1 · Un mes normal",
-    desc: "Se sube `input/202007.csv`. El evento recorre la cola hasta el workflow, que lanza el job. El job corre sus 12 pasos y deja la salida, el reporte y el ledger en `ok`.",
-    mirar: ["El reloj arranca con la creación del objeto, no cuando arranca el job.", "`features` (los `hist_*` sobre toda la historia, crece con cada mes) y `puntuar` (9 LightGBM de 1.067 árboles) son casi todo el tiempo del mes.", "Cada paso lee o escribe un bucket distinto: mirá los puntos que viajan por las flechas."],
+    desc: "Se sube `input/202007.csv`. El evento recorre la cola hasta el workflow, que lanza el job. El job corre sus 13 pasos y deja la salida, el reporte y el ledger en `ok`.",
+    mirar: ["El reloj arranca con la creación del objeto, no cuando arranca el job.", "`features` (dos FE, con los `hist_*` sobre toda la historia: crece con cada mes) y `puntuar` (18 LightGBM: 9 del base y 9 de Bayesian Ridge) son casi todo el tiempo del mes.", "Cada paso lee o escribe un bucket distinto: mirá los puntos que viajan por las flechas."],
     ledger: { 202006: "ok" },
     beats: () => [...cadena(`input/${MES}.csv`, MES, `make subir MES=${MES} → gcloud storage cp … gs://<prefijo>-entrada/input/${MES}.csv`),
       lanzar(MES), ...pasosDelJob(MES), vuelta(MES),
@@ -1030,7 +1035,7 @@ function panelEscenario() {
       ${st.clase.map((p) => `<tr><td><code>${p}</code></td>${cols.map((c) => `<td>${celda(p, c)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="6" class="vacio">todavía no se procesó ningún mes</td></tr>`}</table>
       <p class="vacio">— sin clase · BAJA_1: solo se sabe quién se fue en m+1 · completa: ya hay ganancia real en el reporte</p>`;
   }
-  h += `<h3>Leyenda</h3>${LEYENDA}<h3>Controles</h3><ul><li>Espacio: play/pausa · →: un paso · R: reiniciar · + / − / 0: zoom</li><li>Rueda o los botones para el zoom; arrastrar para moverse. Al acercarte al job aparecen sus 12 pasos.</li><li>Clic en cualquier pieza o paso para ver qué es, qué recurso de Terraform lo crea, qué ADR lo justifica y qué permisos tiene.</li></ul>`;
+  h += `<h3>Leyenda</h3>${LEYENDA}<h3>Controles</h3><ul><li>Espacio: play/pausa · →: un paso · R: reiniciar · + / − / 0: zoom</li><li>Rueda o los botones para el zoom; arrastrar para moverse. Al acercarte al job aparecen sus 13 pasos.</li><li>Clic en cualquier pieza o paso para ver qué es, qué recurso de Terraform lo crea, qué ADR lo justifica y qué permisos tiene.</li></ul>`;
   $("#panel").innerHTML = h;
 }
 function listaAdr(ids) {

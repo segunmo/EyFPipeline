@@ -77,7 +77,9 @@ sequenceDiagram
         JOB->>IN: bajar el CSV
         JOB->>JOB: validar_entrada → reparar
         JOB->>D: historia (crudo + reparado), clase de m−2 y m−1
-        JOB->>D: bajar la historia 201901…m → features (FE del equipo, ADR 0019)
+        JOB->>M: imputador.joblib de br_lgbm (sha256), si alguna estrategia usa Bayesian Ridge
+        JOB->>D: imputar el mes → historia/imputado/<huella>/ (los anteriores ya están, ADR 0022)
+        JOB->>D: bajar la historia 201901…m → un FE por cada uno que usen las estrategias (ADR 0019, 0022)
         JOB->>D: drift (PSI) contra 201912 y m−1
         JOB->>M: cargar modelos (chequea sha256, fe_version, meses)
         JOB->>D: scores de cada estrategia
@@ -98,13 +100,14 @@ Los pasos y por qué existen:
 | 2 | `reparar` | detecta columnas faltantes, en cero, en nulo, con tipos raros o de más; las lleva a nulo y lo anota. **Nunca falla** (ADR 0008) |
 | 3 | `agregar_historia` | guarda el mes tal como llegó y la versión reparada (la que lee el FE) |
 | 4 | `reconstruir_clase` | con el mes nuevo se conoce BAJA_1 de m−1 y la clase completa de m−2 |
-| 5 | `features` | el FE del equipo (`equipo-v2`, 1.514 columnas): lags, deltas, negocio, macro y agregados sobre **toda** la historia del cliente, con el **mismo código** que el entrenamiento (ADR 0009, 0019) |
-| 6 | `drift` | PSI de cada variable contra 201912 y contra el mes anterior |
-| 7 | `puntuar` | cada estrategia de `produccion.yaml` puntúa a todos los clientes |
-| 8 | `elegir` | la campeona define `probabilidad` y `enviar` en `churn_<m>.csv` |
-| 9 | `madurar` | ganancia real, AUC y curva de los meses cuya clase ya se completó |
-| 10 | `reporte` | regenera el HTML y los CSV desde cero, con todos los meses |
-| 11 | `cerrar` | ledger `ok` y los tiempos de la corrida |
+| 5 | `imputar` | solo si alguna estrategia usa el FE Bayesian Ridge: imputa el mes con el imputador de Pedro (fijo, verificado por sha256) y lo guarda; los meses anteriores ya están imputados (ADR 0022) |
+| 6 | `features` | cada FE que usan las estrategias, una vez: `equipo-v2` (1.514 columnas) sobre la historia reparada y `bayesian-ridge-v4` (3.026) sobre la imputada. Lags, deltas, negocio, macro y agregados sobre **toda** la historia del cliente, con el **mismo código** que el entrenamiento (ADR 0009, 0019, 0022) |
+| 7 | `drift` | PSI de cada variable contra 201912 y contra el mes anterior |
+| 8 | `puntuar` | cada estrategia de `produccion.yaml` puntúa a todos los clientes con las features del FE de sus modelos |
+| 9 | `elegir` | la campeona define `probabilidad` y `enviar` en `churn_<m>.csv` |
+| 10 | `madurar` | ganancia real, AUC y curva de los meses cuya clase ya se completó |
+| 11 | `reporte` | regenera el HTML y los CSV desde cero, con todos los meses |
+| 12 | `cerrar` | ledger `ok` y los tiempos de la corrida |
 
 Si un paso falla, el ledger queda `fallido` con el paso y el error, y `make reprocesar-nube MES=<m>` lo vuelve a correr. Que algo se procese dos veces es siempre una decisión de alguien.
 
@@ -147,7 +150,8 @@ flowchart TB
 ```
 
 - **2019** entra una sola vez, con `make sembrar-nube`, desde el crudo. **2020 en adelante** entra solo por `input/`. La guarda de meses lo hace cumplir (`comun/meses.py`).
-- Los modelos solo se aceptan si su manifiesto coincide con la imagen: sha256, `fe_version` y meses de ajuste dentro de 2019 (ADR 0010).
+- Los modelos solo se aceptan si su manifiesto coincide con la imagen: sha256, un `fe_version` que producción sabe calcular y meses de ajuste dentro de 2019 (ADR 0010, 0022).
+- Estrategias hoy: `base_9s` (campeona) y `base_1s` con el FE `equipo-v2`, y `br_9s` (retadora) con `bayesian-ridge-v4`. Una estrategia no puede mezclar modelos de FE distintos.
 
 ## 6. Producción y fábrica: dos pipelines, un mismo código
 
@@ -155,6 +159,7 @@ flowchart TB
 flowchart LR
     subgraph comun["comun/ (compartido)"]
         FE["features.py<br/>FE del equipo"]
+        FEBR["features_br.py<br/>FE Bayesian Ridge"]
         CL["clase.py"]
         CAT["catalogo.py"]
         ALM["almacen.py<br/>local | gs://"]
@@ -167,6 +172,7 @@ flowchart LR
         F["python -m fabrica &lt;etapa&gt;"]
     end
     FE --> P
+    FEBR --> P
     FE --> F
     CL --> P
     CL --> F
@@ -239,5 +245,6 @@ La única diferencia son las variables `EYF_ENTRADA`, `EYF_DATOS`, `EYF_MODELOS`
 | cambiar la campeona o el corte | una línea de `produccion.yaml` + `make imagen` | todo lo demás |
 | un modelo nuevo | `make entrenar` → versión nueva en el catálogo → subirla en `produccion.yaml` | código de producción |
 | features nuevas | `comun/features.py` + subir `FE_VERSION` → reentrenar (la carga lo exige) | infra |
+| otro FE al lado del actual | un módulo en `comun/` + su entrada en `FES` (`comun/catalogo.py`) + un caso en `_features` (ADR 0022) | infra, estrategias |
 | tratar archivos rotos | una regla en `pipeline/reparar.py` | FE, modelos |
 | más CPU o memoria | `job_cpu` / `job_memoria` en Terraform | código |

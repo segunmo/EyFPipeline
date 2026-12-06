@@ -130,6 +130,8 @@ def test_desde_el_evento_la_espera_cuenta_aunque_sea_larga(mundo):
 def test_huellas_del_fe_por_columna(mundo):
     """Cada mes deja el sha256 de cada columna de las features: compara corridas y máquinas."""
     _correr(mundo, 202001)
-    huellas = json.loads(mundo.al.datos.leer_bytes("metricas/huellas_fe/foto_mes=202001.json"))
+    huellas = json.loads(mundo.al.datos.leer_bytes("metricas/huellas_fe/foto_mes=202001/equipo-v2.json"))
     assert len(huellas["columnas"]) == 1514 and huellas["fe_version"] == "equipo-v2"
     assert all(len(h) == 64 for h in huellas["columnas"].values())
+    # Sin estrategias de Bayesian Ridge no se imputa nada (el mes cuesta lo mismo que antes).
+    assert not mundo.al.datos.listar("historia/imputado/")

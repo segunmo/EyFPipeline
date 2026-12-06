@@ -1,4 +1,5 @@
-# Estrategias que corre producción cada mes (ADR 0010, 0019). Todas usan el mismo FE (equipo-v2).
+# Estrategias que corre producción cada mes (ADR 0010, 0019, 0022). Cada una usa el FE de sus modelos
+# (lo dice su manifiesto); el mes calcula cada FE una sola vez.
 # La campeona define la salida (churn_<mes>.csv); las demás se comparan en el reporte.
 # Cambiar la campeona, el corte o sumar una estrategia = editar este archivo + make imagen.
 campeona: base_9s
@@ -15,3 +16,8 @@ estrategias:
   base_9s: {modulo: promedio_lgbm, modelos: [base_lgbm@v1], corte: {tipo: top_n, n: 4500, provisorio: true}}
   # El mismo modelo con una sola semilla: cambia un solo eje (cuántas semillas se promedian).
   base_1s: {modulo: promedio_lgbm, modelos: [base_lgbm@v1], semillas: [1977], corte: {tipo: top_n, n: 4500, provisorio: true}}
+  # Bayesian Ridge de Pedro (experimentos/bayesian_ridge/, ADR 0022): otro FE (imputa los faltantes
+  # y marca cada uno) y otros hiperparámetros. Es retadora: la campeona cambia solo con la
+  # comparación de 2019 (9 semillas, marzo–agosto → octubre), nunca mirando 2020.
+  # PENDIENTE (Q3): el mismo corte provisorio que el base, para no mover dos cosas a la vez.
+  br_9s: {modulo: promedio_lgbm, modelos: [br_lgbm@v1], corte: {tipo: top_n, n: 4500, provisorio: true}}

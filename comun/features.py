@@ -249,14 +249,36 @@ def _temporales(col) -> list[str]:
     return expresiones
 
 
-def _sql_features(fuente, cols, numeric, necesarios, meses) -> str:
+def marca_name(col) -> str:
+    """Marca de faltante del FE Bayesian Ridge (comun/features_br.py): 1 si `col` es NULL."""
+    return f'{col}_missing'
+
+
+def derivadas(numeric) -> list[str]:
+    """Columnas que agrega el FE sobre las originales, en orden: negocio, macro y temporales."""
+    nombres = [*BUSINESS_COLUMNS, *MACRO_COLUMNS]
+    for col in [*numeric, *BUSINESS_COLUMNS, *MACRO_COLUMNS]:
+        nombres += [lag_name(col, 1), delta_name(col, 1), lag_name(col, 2), delta_name(col, 2),
+                    *(history_name(col, s) for s in ('max', 'min', 'media', 'pendiente'))]
+    return nombres
+
+
+def _sql_features(fuente, cols, numeric, necesarios, meses, corregir=True, marcas=False) -> str:
     """El SELECT del original (correct → enrich → create_features) en una sola consulta.
 
     Orden de columnas (el de ensamble.json): las originales, las 6 de negocio, las 10 macro y,
     por cada predictor numérico en ese orden, sus 8 transformaciones. La ventana `hist` va de la
     primera fila del cliente hasta la actual: nunca ve meses futuros.
+
+    Para el FE Bayesian Ridge (ADR 0022), que usa esta misma lógica sobre la historia imputada:
+    `corregir=False` porque esa historia ya viene corregida (corregir dos veces daría vuelta dos
+    veces el signo de mactivos_margen) y `marcas=True` agrega al final una marca de faltante por
+    cada columna derivada (flag_derived_and_keep_all del original).
     """
-    corregido = ', '.join(f'{corrected_expression(c)} AS {qi(c)}' for c, _ in cols)
+    if corregir:
+        corregido = ', '.join(f'{corrected_expression(c)} AS {qi(c)}' for c, _ in cols)
+    else:
+        corregido = ', '.join(field('r', c) for c, _ in cols)
     negocio = ', '.join(f'{e} AS {qi(n)}' for n, e in business_expressions('c').items())
     ratios = ', '.join(f'{e} AS {qi(n)}' for n, e in ratio_expressions('n').items())
     macro = ', '.join(field('m', c) for c in MACRO_COLUMNS)  # DESVÍO D10: ver docs/DESVIOS_BASELINE.md
@@ -267,6 +289,10 @@ def _sql_features(fuente, cols, numeric, necesarios, meses) -> str:
         expresiones += _temporales(col)  # DESVÍO D10: 8 transformaciones, con hist_* (ver DESVIOS)
     joins = ' '.join(f'LEFT JOIN base p{n} ON c.numero_de_cliente = p{n}.numero_de_cliente '
                      f'AND {month_index(f"p{n}")} = {month_index("c")} - {n}' for n in (1, 2))
+    extra = ''
+    if marcas:
+        extra = ''.join(f', CAST({qi(c)} IS NULL AS UTINYINT) AS {qi(marca_name(c))}'
+                        for c in derivadas(numeric))
     return (f'WITH corregido AS (SELECT {corregido} FROM {fuente} r WHERE r.foto_mes IN ({lista})), '
             f'n AS (SELECT c.*, {negocio} FROM corregido c), '
             f'macro AS ({_sql_macro()}), '
@@ -274,7 +300,7 @@ def _sql_features(fuente, cols, numeric, necesarios, meses) -> str:
             f'todo AS (SELECT {", ".join(expresiones)} FROM base c {joins} '
             f'WINDOW hist AS (PARTITION BY c.numero_de_cliente ORDER BY c.foto_mes '
             f'ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) '
-            f'SELECT * FROM todo WHERE foto_mes IN ({", ".join(map(str, meses))}) '
+            f'SELECT *{extra} FROM todo WHERE foto_mes IN ({", ".join(map(str, meses))}) '
             f'ORDER BY foto_mes, numero_de_cliente')
 
 

@@ -10,7 +10,7 @@ Repo del equipo para la Segunda Competencia de Data Mining en Economía y Finanz
 ## Estructura
 
 ```
-comun/             código compartido: almacenes, meses, clase, features (FE del equipo), catálogo, ganancia
+comun/             código compartido: almacenes, meses, clase, features (FE del equipo y FE Bayesian Ridge), catálogo, ganancia
 pipeline/          producción: orquestador del mes, ledger, validar, reparar, estrategias, drift, reporte
 fabrica/           entrenamiento offline (por ahora: publicar el baseline en el catálogo)
 docs/adr/          decisiones de arquitectura (leerlas antes de cambiar el pipeline)
@@ -28,7 +28,7 @@ data/              dataset crudo y features (fuera de git)
 
 ## Pipeline productivo: correrlo local
 
-Requisitos: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` y el crudo en `data/competencia_02_crudo.csv.gz`. Los 9 modelos de producción ya vienen en el repo, en `experimentos/base/` (ADR 0019).
+Requisitos: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` y el crudo en `data/competencia_02_crudo.csv.gz`. Los modelos de producción ya vienen en el repo: los del base en `experimentos/base/` (ADR 0019) y los de Bayesian Ridge en `experimentos/bayesian_ridge/` (ADR 0022). Hay que publicar los dos: `produccion.yaml` tiene estrategias de ambos.
 
 En orden:
 
@@ -37,6 +37,7 @@ En orden:
 | `make test` | tests rápidos, sin datos | ~20 s |
 | `make sembrar` | historia 2019 en `work/local/datos` + `work/simulacion/input/202001..06.csv` | ~1 min |
 | `make publicar-base` | los 9 LightGBM de `experimentos/base/` al catálogo (`base_lgbm@v1`), verificando sus sha256 y sus features | segundos |
+| `make publicar-br` | los 9 LightGBM y el imputador de `experimentos/bayesian_ridge/` (`br_lgbm@v1`, la estrategia retadora `br_9s`, ADR 0022) | segundos |
 | `make simular` | procesa 202001 → 202006 de a uno | 2–3,5 min por mes (M4; crece con la historia) |
 | `make estado` | qué meses están `ok`, `fallido` o en curso, y cuánto tardaron | — |
 | `make tablero` | abre `work/local/salidas/reporte/index.html` | — |

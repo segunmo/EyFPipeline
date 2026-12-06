@@ -87,7 +87,7 @@ class Mundo:
     """
     MESES_INPUT = (202001, 202002, 202003)
 
-    def __init__(self, raiz):
+    def __init__(self, raiz, con_br: bool = False):
         import duckdb
 
         from comun.catalogo import Manifiesto, publicar_modelo
@@ -128,8 +128,39 @@ class Mundo:
             "base_1s": Estrategia("base_1s", "promedio_lgbm", ["base_lgbm@v1"], corte,
                                       {"semillas": [semillas[0]]})},
             tiempo=Tiempo(limite_s=900, margen_s=720, objetivo_uso_s=600))
+        if con_br:
+            self._publicar_br(rutas, y, semillas)
+            self.cfg.estrategias["br_9s"] = Estrategia("br_9s", "promedio_lgbm", ["br_lgbm@v1"], corte, {})
         for m in self.MESES_INPUT:
             self.escribir_csv(m, self.entrada(m))
+
+    def _publicar_br(self, rutas, y, semillas):
+        """Un LightGBM chico sobre las features Bayesian Ridge (ADR 0022), publicado como
+        br_lgbm@v1 con el imputador REAL de experimentos/bayesian_ridge/ (está en git)."""
+        import duckdb
+
+        from comun.catalogo import Manifiesto, publicar_modelo
+        from comun.features_br import (ARCHIVO_IMPUTADOR, FE_VERSION, calcular_features_br,
+                                       cargar_imputador, imputar_mes)
+        from comun.huellas import huella_archivo
+        imputador = config.BR_EQUIPO / ARCHIVO_IMPUTADOR
+        art = cargar_imputador(imputador)
+        con = duckdb.connect()
+        lista = ", ".join(f"'{r.as_posix()}'" for r in rutas)
+        con.execute(f"CREATE VIEW historia AS SELECT * FROM read_parquet([{lista}], union_by_name=true)")
+        imputado = pd.concat([imputar_mes(con, "historia", m, art) for m in range(201901, 201913)])
+        con.register("imputado_df", imputado)
+        con.execute("CREATE TABLE imputado AS SELECT * FROM imputado_df")
+        X = calcular_features_br(con, "imputado", [201912])
+        con.close()
+        (self.raiz / "modelo_br").mkdir()
+        archivos = {r.name: r for r in (entrenar_modelo_chico(X, y, s, self.raiz / "modelo_br") for s in semillas)}
+        archivos[ARCHIVO_IMPUTADOR] = imputador
+        publicar_modelo(self.al.modelos, Manifiesto(
+            modelo_id="br_lgbm", version="v1", fe_version=FE_VERSION, meses_ajuste=[201912],
+            semillas=semillas, features=list(X.columns),
+            archivos={n: huella_archivo(r) for n, r in archivos.items()}, params={},
+            commit="test", creado="test"), archivos)
 
     def entrada(self, mes) -> pd.DataFrame:
         return self.crudo[self.crudo[config.MES] == mes].reset_index(drop=True)
@@ -174,3 +205,9 @@ class Mundo:
 @pytest.fixture
 def mundo(tmp_path):
     return Mundo(tmp_path)
+
+
+@pytest.fixture
+def mundo_br(tmp_path):
+    """El mundo con una tercera estrategia, br_9s, de FE Bayesian Ridge (ADR 0022)."""
+    return Mundo(tmp_path, con_br=True)

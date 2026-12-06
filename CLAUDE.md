@@ -20,7 +20,7 @@ Idioma: español rioplatense; los términos técnicos quedan en inglés.
 - Orden de trabajo: primero el colaborativo (A): la parte del alumno es la variante 1, RF hojas + regresión logística (HANDOFF §4.2). Después, el pipeline (B), con el calendario de las notas de la cátedra. El baseline a reproducir es `docs/baseline/modelo_baseline.ipynb` (HANDOFF §4.1).
 - Las features se calculan con el mismo código en entrenamiento y en producción.
 - Ceteris paribus: un experimento = una configuración que cambia un solo eje respecto del baseline.
-- Repo público y compartido: nada de datos (`data/`, `input/`, `output/`), modelos, credenciales, tokens ni rutas absolutas en git. Única excepción: los 9 `trial7_seed*.txt` de `experimentos/base/`, que ya estaban pusheados (Q6 de `TASKS.md`).
+- Repo público y compartido: nada de datos (`data/`, `input/`, `output/`), modelos, credenciales, tokens ni rutas absolutas en git. Única excepción: los modelos que Pedro ya había pusheado (los 9 `trial7_seed*.txt` de `experimentos/base/`, y los 9 `trial27_seed*.txt` y el `imputador.joblib` de `experimentos/bayesian_ridge/`; Q6 de `TASKS.md`, ADR 0022).
 - Código simple y comentado con el porqué: hay un examen sin LLMs y todo el equipo tiene que poder operar el pipeline.
 - `../EyF` es el repo personal del alumno: se lee como referencia, no se modifica. Este repo tiene que funcionar solo desde un clon.
 - Commits chicos; no crear remotos ni hacer push sin pedido explícito.
