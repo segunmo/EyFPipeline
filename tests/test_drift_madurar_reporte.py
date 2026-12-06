@@ -5,7 +5,7 @@ import pytest
 
 from comun import config
 from pipeline.drift import psi, tabla_drift
-from pipeline.madurar import metricas_maduras
+from pipeline.madurar import metricas_maduras, metricas_y_curvas
 from pipeline.reporte import generar_reporte
 
 
@@ -71,6 +71,22 @@ def test_madurar_sin_meses():
     assert m.empty and "ganancia_real" in m.columns
 
 
+def test_curvas_en_la_grilla_y_coherentes_con_las_metricas():
+    # 1.200 clientes: la grilla de 500 llega a 0, 500 y 1.000 (no pasa de los clientes del mes)
+    rng = np.random.default_rng(config.SEMILLA)
+    n = 1200
+    scores = pd.DataFrame({"foto_mes": 202001, "estrategia": "s1", "numero_de_cliente": np.arange(n),
+                           "probabilidad": rng.random(n), "enviar": 0})
+    clase = pd.DataFrame({"numero_de_cliente": np.arange(n), "foto_mes": 202001,
+                          "clase_ternaria": rng.choice(["BAJA_2", "CONTINUA"], size=n, p=[0.1, 0.9])})
+    m, curvas = metricas_y_curvas(scores, clase)
+    assert curvas["envios"].tolist() == [0, 500, 1000]
+    assert curvas["ganancia"].iloc[0] == 0
+    # el óptimo es el máximo de la curva completa: ningún punto de la grilla lo supera
+    assert curvas["ganancia"].max() <= m["ganancia_optima"].iloc[0]
+    pd.testing.assert_frame_equal(m, metricas_maduras(scores, clase))
+
+
 # --- reporte -----------------------------------------------------------------
 
 @pytest.fixture
@@ -91,9 +107,11 @@ def tablas_minimas():
 
 
 def test_reporte_secciones_y_alerta(tmp_path, tablas_minimas):
-    tablas_minimas["corridas"].loc[len(tablas_minimas["corridas"])] = [202002, "total", 301.0]
-    html = generar_reporte(tablas_minimas, tmp_path).read_text()
-    for t in ["Operación", "Datos", "Scores", "Resultados con clase", "SUPERA 5 MIN",
+    # un segundo arriba del límite configurado (hoy 300 s, ADR 0005): sea cual sea, tiene que alertar
+    tablas_minimas["corridas"].loc[len(tablas_minimas["corridas"])] = [
+        202002, "total", config.LIMITE_SEGUNDOS_MES + 1.0]
+    html = generar_reporte(tablas_minimas, tmp_path).read_text(encoding="utf-8")
+    for t in ["Resumen", "Operación", "Datos", "Drift", "Scores", "Resultados con clase", "SUPERA EL LÍMITE",
               "todavía no hay meses con clase completa"]:
         assert t in html
     assert (tmp_path / "maduras.csv").exists() and (tmp_path / "corridas.csv").exists()
@@ -104,6 +122,6 @@ def test_reporte_con_maduras_grafica(tmp_path, tablas_minimas):
         "foto_mes": [202001, 202001], "estrategia": ["s1", "s2"], "envios": [4500, 4500],
         "ganancia_real": [1e8, 9e7], "auc": [0.9, 0.88], "envios_optimo": [4000, 5000],
         "ganancia_optima": [1.1e8, 9.5e7]})
-    html = generar_reporte(tablas_minimas, tmp_path).read_text()
+    html = generar_reporte(tablas_minimas, tmp_path).read_text(encoding="utf-8")
     assert "todavía no hay meses" not in html
     assert html.count("data:image/png;base64,") >= 3

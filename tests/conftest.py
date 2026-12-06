@@ -51,7 +51,8 @@ def crudo_df(desde=201911, hasta=202008, clientes=60) -> pd.DataFrame:
 @pytest.fixture
 def crudo_sintetico(tmp_path):
     ruta = tmp_path / "crudo.csv.gz"
-    with gzip.open(ruta, "wt") as f:
+    # newline="": en Windows, el modo texto convierte el \r\n de pandas en \r\r\n y DuckDB no lo lee
+    with gzip.open(ruta, "wt", newline="") as f:
         crudo_df().to_csv(f, index=False)
     return ruta
 
@@ -101,7 +102,7 @@ class Mundo:
         self.al = Almacenes(*(Almacen(str(raiz / n)) for n in ("entrada", "datos", "modelos", "salidas")))
         self.crudo = crudo_df(desde=201910)
         ruta_crudo = raiz / "crudo.csv.gz"
-        with gzip.open(ruta_crudo, "wt") as f:
+        with gzip.open(ruta_crudo, "wt", newline="") as f:  # newline="": ver crudo_sintetico
             self.crudo.to_csv(f, index=False)
         sembrar_historia(ruta_crudo, self.al)
 

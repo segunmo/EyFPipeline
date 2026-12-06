@@ -46,3 +46,9 @@ MAX_ENVIOS = 15_000
 # DESVÍO D7: ver docs/DESVIOS_BASELINE.md
 SEMILLA = 12                                            # Optuna, RF de desarrollo, todo azar "único"
 SEMILLAS_FINALES = [1977, 1978, 2000, 2001, 2003, 2007]  # los 6 modelos finales (D8)
+
+# --- Operación ---------------------------------------------------------------
+# Límite de tiempo por mes, desde que llega input/<m>.csv hasta que están la salida y el
+# reporte. La consigna permite 900 s (15 min); el equipo se fijó 300 s (ADR 0005) para tener
+# margen en la nube. El reporte mide y alerta contra este valor: cambiarlo es tocar esta línea.
+LIMITE_SEGUNDOS_MES = 300

@@ -36,7 +36,7 @@ from pipeline import ledger
 from pipeline.config_produccion import ConfigProduccion, leer_config
 from pipeline.drift import tabla_drift
 from pipeline.estrategias import cargar_estrategia, cortar
-from pipeline.madurar import metricas_maduras
+from pipeline.madurar import metricas_y_curvas
 from pipeline.reparar import reparar
 from pipeline.reporte import generar_reporte
 from pipeline.validar import leer_entrada, validar_entrada
@@ -129,7 +129,9 @@ def _drift(ctx):
                    "mes_anterior": ctx["previo"]}
     partes = [tabla_drift(ref, actual, columnas).assign(foto_mes=m, contra=contra)
               for contra, ref in referencias.items()]
-    drift = pd.concat(partes, ignore_index=True)[["foto_mes", "contra", "variable", "psi"]]
+    # nulos_*: el reporte los usa para separar un dato roto (variable vacía) del drift real
+    drift = pd.concat(partes, ignore_index=True)[
+        ["foto_mes", "contra", "variable", "psi", "nulos_ref", "nulos_actual"]]
     _escribir_parquet(al.datos, f"metricas/drift/foto_mes={m}/data.parquet", drift)
 
 
@@ -171,7 +173,9 @@ def _madurar(ctx):
     al = ctx["al"]
     ctx["todos_scores"] = _todos_los_scores(al)
     clase = _leer_todo(al.datos, "historia/clase/")
-    _escribir_parquet(al.datos, "metricas/maduras.parquet", metricas_maduras(ctx["todos_scores"], clase))
+    maduras, curvas = metricas_y_curvas(ctx["todos_scores"], clase)
+    _escribir_parquet(al.datos, "metricas/maduras.parquet", maduras)
+    _escribir_parquet(al.datos, "metricas/curvas.parquet", curvas)
 
 
 def _tabla_corridas(al: Almacenes, actual: dict) -> pd.DataFrame:
@@ -218,7 +222,11 @@ def _reporte(ctx):
               "drift": _leer_todo(al.datos, "metricas/drift/"),
               "scores": _tabla_scores(ctx["todos_scores"]),
               "solapamiento": _tabla_solapamiento(ctx["todos_scores"]),
-              "maduras": _leer_parquet(al.datos, "metricas/maduras.parquet")}
+              "maduras": _leer_parquet(al.datos, "metricas/maduras.parquet"),
+              "curvas": _leer_parquet(al.datos, "metricas/curvas.parquet"),
+              # de produccion.yaml: el reporte necesita saber cuál define la salida
+              "estrategias": pd.DataFrame({"estrategia": list(ctx["cfg"].estrategias),
+                                           "campeona": [e == ctx["cfg"].campeona for e in ctx["cfg"].estrategias]})}
     destino = generar_reporte(tablas, ctx["trabajo"] / "reporte").parent
     for archivo in sorted(destino.iterdir()):
         al.salidas.subir(archivo, f"reporte/{archivo.name}")
