@@ -20,7 +20,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T3 | Capacidad de cómputo: ¿alcanza un Cloud Run Job de 8 vCPU? | mediciones de T2 | hecha (2026-12-05, ADR 0020 y 0021) |
 | T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | hecha (T4a 2026-12-05, ADR 0018; T4b 2026-12-06) |
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente (después de T6) |
-| T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0022) y comparación con el base en 2019 | T2, T3 | en curso (2026-12-06): código hecho; falta medir en la nube y comparar en 2019 |
+| T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0022) y comparación con el base en 2019 | T2, T3 | en curso (2026-12-06): código hecho y medido en la nube (peor mes 9:25); falta comparar en 2019 |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
 
@@ -282,7 +282,7 @@ ADR 0022 (aprobado el 2026-12-06). Pedro subió `experimentos/bayesian_ridge/` (
    - Estrategia `br_9s` con corte provisorio.
    - Tests: `tests/test_features_br.py`, `tests/test_br_produccion.py` y los de `test_catalogo`.
 2. **Medir en local (M4):** con almacenes aparte, sin tocar `work/local`. Ver "Medido".
-3. **Medir en la nube (necesita OK del alumno):** `make imagen`, `make publicar-br-nube`, `make reset-nube` y `make simular-nube`. Hay que confirmar que el peor mes entra en los 12 min de margen y estimar 202009. Si no entra, en este orden: sacar `base_1s`, estado incremental de los `hist_*` o revisar el ADR 0020.
+3. **Hecho (2026-12-06), ver "Medido".** Medir en la nube: `make imagen`, `make publicar-br-nube`, `make reset-nube` y `make simular-nube`. Hay que confirmar que el peor mes entra en los 12 min de margen y estimar 202009. Si no entra, en este orden: sacar `base_1s`, estado incremental de los `hist_*` o revisar el ADR 0020.
 4. **Comparar en 2019 (necesita OK del alumno para Cloud Batch):** base contra Bayesian Ridge, cada uno con sus hiperparámetros, 9 semillas, entrenado con 201903–08 y evaluado en 201910 como ensamble, en linux/amd64 (ADR 0021). Sale la campeona y la curva de ganancia según la cantidad de envíos de cada uno, para fijar Q3 por estrategia.
 5. Con el resultado de 4: la campeona y los cortes en `produccion.yaml` (sin `provisorio`) y `make imagen`.
 
@@ -301,6 +301,22 @@ ADR 0022 (aprobado el 2026-12-06). Pedro subió `experimentos/bayesian_ridge/` (
 
 - **Contra el base solo (130–191 s):** el job suma de 3 a 4 min. `features` crece ~25 s por mes de historia (antes ~10 s).
 - **202009, extrapolado:** job ~520 s en la M4. En la nube el job del base dio parecido a la M4; con la espera de hasta 144 s quedaría en **~11 min, justo debajo de los 12 de margen**. Hay que medirlo en la nube (paso 3) antes de la clase.
+**Nube (Cloud Run 8 vCPU, 2026-12-06).** Con el OK del alumno: `make publicar-br-nube`, `make imagen`, `make reset-nube` y `make simular-nube` 202001–06. Los 6 meses `ok`. Segundos por mes:
+
+| Mes | Espera | `imputar` | `features` (2 FE) | `puntuar` | Job | **Total** |
+|---|---|---|---|---|---|---|
+| 202001 | 145 | 112 (incluye 2019, una vez) | 128 | 87 | 346 | **491 (8:11)** |
+| 202002 | 98 | 19 | 131 | 88 | 256 | **354 (5:54)** |
+| 202003 | 93 | 23 | 247 | 147 | 446 | **538 (8:58)** |
+| 202004 | 84 | 23 | 229 | 137 | 418 | **502 (8:22)** |
+| 202005 | 106 | 23 | 247 | 157 | 459 | **565 (9:25)** |
+| 202006 | 72 | 41 | 244 | 146 | 465 | **537 (8:57)** |
+
+- **`--evento` verificado en la nube:** el total suma la espera desde la subida (pendiente de T3).
+- **Peor mes:** 9:25 (202005). Desde 202003 el job está en 420–465 s; 202001–02 salieron más rápidos (variabilidad de Cloud Run, como en T3).
+- **202009, estimado:** job ~520 s (`features` +~20 s por mes) + espera de hasta 145 s = **~11 min, contra 12 de margen y 15 de límite**. Entra, con ~1 min de margen en el peor caso.
+- **Cómo se recupera margen, si hace falta:** el paso 4 (comparación en 2019) decide la campeona. Si la perdedora sale de producción, el mes vuelve a un solo FE (~5 min). Sacar `base_1s` ahorra poco (un modelo, ~15 s).
+
 - **Chequeo de cordura del port** (no sirve para decidir: es 2020, Q5): en los meses con clase madura, `br_9s` da una AUC de 0,95–0,96, a la par del base. Coincide en ~85% de los elegidos con `base_9s` (Jaccard del top). Un FE mal portado daría una AUC mucho más baja.
 
 ## Pendientes sueltos (no son tareas grandes)

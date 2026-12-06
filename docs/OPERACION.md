@@ -66,7 +66,17 @@ Crean, cambian o borran cosas en el proyecto:
 | Resto de los pasos | ~20 s | |
 | **Total por mes** | **3,5 – 5 min** (estimado 5–6 min en 202009) | el margen es de 12 min y el límite, de 15 |
 
-**Con `br_9s` (ADR 0022) esto cambia y todavía no se midió en la nube.** En la M4 (2026-12-06), el job pasó de 130–191 s a 310–436 s: `features` calcula dos FE (161–287 s), `puntuar` corre 18 modelos (~2 min) e `imputar` tarda ~7 s, salvo la primera vez, que imputa también 2019 (~1 min). Para 202009 se estiman ~11 min en total, contra un margen de 12: medirlo con `make simular-nube` antes de la clase (T6). Si no entra, el primer recorte es sacar `base_1s` de `produccion.yaml`.
+**Con `br_9s` (ADR 0022) los tiempos son otros.** Medido en Cloud Run el 2026-12-06 (`make simular-nube` 202001–06, T6):
+
+| Tramo | Cuánto | Comentario |
+|---|---|---|
+| Espera: subida → arranque del job | 1 – 2,5 min | igual que antes |
+| `imputar` | ~20–40 s | la primera vez que corre (202001), ~2 min: imputa también 2019 |
+| `features` | 2 – 4 min | dos FE (base y Bayesian Ridge) |
+| `puntuar` | 1,5 – 2,5 min | 18 modelos |
+| **Total por mes** | **6 – 9,5 min** (estimado ~11 min en 202009) | el margen es de 12 min y el límite, de 15 |
+
+Con estos tiempos, en la clase el `ok` llega cerca del minuto 9. Si un mes pasa los 12 min, el reporte lo marca `SIN MARGEN`: no hay que hacer nada en el momento, pero hay que avisar y revisar T6 (lo natural es dejar en producción solo el FE de la campeona).
 
 **Antes de la clase (el día anterior):**
 1. El corte de envíos tiene que estar definido (Q3 de `TASKS.md`). Si sigue el provisorio, el reporte lo muestra en el recuadro `PENDIENTE`.
@@ -77,7 +87,7 @@ Crean, cambian o borran cosas en el proyecto:
 **Durante la clase, por cada mes (202007, después 202008, después 202009):**
 1. El tutor pasa el archivo → `make subir MES=202007 ARCHIVO=<ruta>`. El reloj de 15 min arranca ahí.
 2. Entre 30 s y 2,5 min después arranca el job. Se sigue con `make logs MES=202007` o en la consola: Cloud Run → Jobs → produccion. Cada paso deja una línea `[202007] <paso> <segundos>s`.
-3. Al minuto ~5: `make estado-nube` tiene que decir `202007 ok`. Mostrar `make tablero-nube`: la salida está en `gs://<prefijo>-salidas/output/churn_202007.csv`.
+3. Al minuto ~9 (~5 sin `br_9s`): `make estado-nube` tiene que decir `202007 ok`. Mostrar `make tablero-nube`: la salida está en `gs://<prefijo>-salidas/output/churn_202007.csv`.
 4. **Recién con el `ok`** se sube el mes siguiente. Si se sube antes, el job del mes siguiente falla en `validar_entrada` (todavía no hay un `ok` del mes anterior) y después hay que reprocesarlo.
 
 **Si un mes se complica:**
