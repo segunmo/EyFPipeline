@@ -1,5 +1,5 @@
-# Estrategias que corre producción cada mes (ADR 0010, 0019, 0023). Cada una usa el FE de sus modelos
-# (lo dice su manifiesto); el mes calcula cada FE una sola vez.
+# Estrategias que corre producción cada mes (ADR 0010, 0019, 0023, 0025). Cada una usa el FE de sus
+# modelos (lo dice su manifiesto); el mes calcula cada FE una sola vez.
 # La campeona define la salida (churn_<mes>.csv); las demás se comparan en el reporte.
 # Cambiar la campeona, el corte o sumar una estrategia = editar este archivo + make imagen.
 campeona: base_9s
@@ -9,15 +9,19 @@ campeona: base_9s
 # Eventarc, cold start y variabilidad). objetivo_uso_s: el piso de trabajo útil a usar (T5).
 tiempo: {limite_s: 900, margen_s: 720, objetivo_uso_s: 600}
 
+# Cortes (ADR 0025, cierra Q3): elegidos con 2019 (ensamble de 9 semillas entrenado con
+# 201903–08, ganancia sumada de 201909 y 201910), sin mirar 2020. La curva es plana cerca del
+# máximo: el corte sale de la zona que anda bien en los dos meses, no del óptimo de uno solo.
 estrategias:
-  # Los 9 LightGBM del baseline del equipo (experimentos/base/, ADR 0019), promediados.
-  # PENDIENTE (Q3 de TASKS.md): el corte de 4.500 es PROVISORIO, el mismo que tenía el v1 para no
-  # cambiar dos cosas a la vez. El definitivo se fija antes de mirar 2020. El reporte lo marca.
-  base_9s: {modulo: promedio_lgbm, modelos: [base_lgbm@v1], corte: {tipo: top_n, n: 4500, provisorio: true}}
-  # El mismo modelo con una sola semilla: cambia un solo eje (cuántas semillas se promedian).
-  base_1s: {modulo: promedio_lgbm, modelos: [base_lgbm@v1], semillas: [1977], corte: {tipo: top_n, n: 4500, provisorio: true}}
-  # Bayesian Ridge de Pedro (experimentos/bayesian_ridge/, ADR 0023): otro FE (imputa los faltantes
-  # y marca cada uno) y otros hiperparámetros. Es retadora: la campeona cambia solo con la
-  # comparación de 2019 (9 semillas, marzo–agosto → octubre), nunca mirando 2020.
-  # PENDIENTE (Q3): el mismo corte provisorio que el base, para no mover dos cosas a la vez.
-  br_9s: {modulo: promedio_lgbm, modelos: [br_lgbm@v1], corte: {tipo: top_n, n: 4500, provisorio: true}}
+  # CAMPEONA. Los 9 LightGBM del baseline del equipo (experimentos/base/, ADR 0019), promediados.
+  # Top 4.500: en 2019 da el 96 % del máximo en los dos meses.
+  base_9s: {modulo: promedio_lgbm, modelos: [base_lgbm@v1], corte: {tipo: top_n, n: 4500}}
+  # Los mismos puntajes con otra regla de corte (un solo eje): el 3,5 % de los clientes del mes.
+  # Sigue al tamaño de la cartera (2019 ~135 mil clientes → ~4.700 envíos; 2020 ~145 mil → ~5.100).
+  # No puntúa de nuevo: reusa la probabilidad de base_9s.
+  base_9s_prop: {modulo: promedio_lgbm, modelos: [base_lgbm@v1], corte: {tipo: proporcion, fraccion: 0.035}}
+  # RETADORA. Bayesian Ridge de Pedro (experimentos/bayesian_ridge/, ADR 0023): otro FE (imputa
+  # los faltantes y marca cada uno) y otros hiperparámetros. En 2019 empata con el base (no le
+  # gana: +0,7 M en 201910, IC 90 % [−6, +7]). Cuesta ~4 min por mes: si un mes se acerca al
+  # límite de 15 min, se saca esta línea (ADR 0025).
+  br_9s: {modulo: promedio_lgbm, modelos: [br_lgbm@v1], corte: {tipo: top_n, n: 4500}}

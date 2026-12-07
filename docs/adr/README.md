@@ -31,6 +31,7 @@ Diseño de origen: [`docs/superpowers/specs/2026-11-26-pipeline-arquitectura-des
 | [0022](0022-201911-y-201912-se-puntuan-una-vez-para-el-reporte.md) | 201911 y 201912 se puntúan una sola vez, aparte, para que el reporte tenga más meses medidos | Aceptado |
 | [0023](0023-cada-modelo-declara-su-fe-bayesian-ridge-como-retadora.md) | Cada modelo declara su FE; Bayesian Ridge entra a producción como estrategia retadora (modifica 0019) | Aceptado |
 | [0024](0024-el-retroactivo-de-la-nube-corre-en-cloud-run.md) | `make retroactivo-nube` corre en el job de Cloud Run, no en la laptop (modifica 0022) | Aceptado |
+| [0025](0025-estrategias-finales-y-cortes-elegidos-con-2019.md) | Estrategias finales y cortes elegidos con 2019: `base_9s` campeona, `base_9s_prop` y `br_9s` retadoras (modifica 0019 y 0023, cierra Q3) | Aceptado |
 
 ## Plantilla
 

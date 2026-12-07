@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 
-from pipeline.estrategias import TIPOS_CORTE
+from pipeline.estrategias import TIPOS_CORTE, envios
 
 RUTA_DEFAULT = Path(__file__).with_name("produccion.yaml")
 
@@ -42,6 +42,7 @@ def leer_config(ruta: Path = RUTA_DEFAULT) -> ConfigProduccion:
                                       corte=dict(e.pop("corte")), params=e)
         if estrategias[id_].corte.get("tipo") not in TIPOS_CORTE:
             raise ValueError(f"{id_}: corte {estrategias[id_].corte!r} desconocido")
+        envios(estrategias[id_].corte, 100_000)  # falla al leer el yaml, no a mitad de un mes
     if crudo["campeona"] not in estrategias:
         raise ValueError(f"la campeona {crudo['campeona']!r} no está entre las estrategias")
     tiempo = Tiempo(**crudo["tiempo"])

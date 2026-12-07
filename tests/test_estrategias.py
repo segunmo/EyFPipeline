@@ -1,4 +1,4 @@
-"""Estrategias, corte top-N y produccion.yaml (Task 8)."""
+"""Estrategias, cortes (top-N y proporción) y produccion.yaml (Task 8, ADR 0025)."""
 import numpy as np
 import pandas as pd
 import pytest
@@ -7,7 +7,7 @@ from comun import config
 from comun.catalogo import Manifiesto
 from comun.huellas import huella_archivo
 from pipeline.config_produccion import Tiempo, leer_config
-from pipeline.estrategias import cargar_estrategia, cortar
+from pipeline.estrategias import cargar_estrategia, cortar, describir, envios
 from tests.conftest import entrenar_modelo_chico
 
 
@@ -27,21 +27,48 @@ def test_top_n_exacto():
     assert p[enviar == 1].min() >= p[enviar == 0].max()
 
 
+def test_proporcion_sigue_a_los_clientes():
+    corte = {"tipo": "proporcion", "fraccion": 0.035}
+    assert envios(corte, 135_633) == 4747 and envios(corte, 145_000) == 5075
+    p = np.random.default_rng(config.SEMILLA).random(10_000)
+    enviar = cortar(p, corte)
+    assert enviar.sum() == 350 and p[enviar == 1].min() >= p[enviar == 0].max()
+    assert describir(corte) == "proporcion 3.5%" and describir({"tipo": "top_n", "n": 4500}) == "top_n 4500"
+
+
+@pytest.mark.parametrize("fraccion", [0, 1, 1.5, -0.1])
+def test_proporcion_fuera_de_rango(fraccion):
+    with pytest.raises(ValueError, match="fracción"):
+        envios({"tipo": "proporcion", "fraccion": fraccion}, 1000)
+
+
+def test_config_rechaza_fraccion_invalida(tmp_path):
+    ruta = tmp_path / "p.yaml"
+    ruta.write_text("campeona: a\nestrategias:\n  a: {modulo: promedio_lgbm, modelos: [x@v1], "
+                    "corte: {tipo: proporcion, fraccion: 3.5}}\n"
+                    "tiempo: {limite_s: 900, margen_s: 720, objetivo_uso_s: 600}\n")
+    with pytest.raises(ValueError, match="fracción"):
+        leer_config(ruta)
+
+
 def test_corte_desconocido():
     with pytest.raises(ValueError):
         cortar(np.array([0.1]), {"tipo": "umbral", "valor": 0.5})
 
 
 def test_config_real():
+    """produccion.yaml después de la comparación de 2019 (ADR 0025, cierra Q3)."""
     c = leer_config()
     assert c.campeona == "base_9s"
-    assert set(c.estrategias) == {"base_9s", "base_1s", "br_9s"}
-    assert c.estrategias["base_1s"].params["semillas"] == [1977]
-    # PENDIENTE (Q3): corte provisorio, marcado para que el reporte lo muestre.
-    assert c.estrategias["base_9s"].corte == {"tipo": "top_n", "n": 4500, "provisorio": True}
-    assert c.estrategias["base_9s"].modelos == c.estrategias["base_1s"].modelos == ["base_lgbm@v1"]
+    assert set(c.estrategias) == {"base_9s", "base_9s_prop", "br_9s"}
+    assert c.estrategias["base_9s"].corte == {"tipo": "top_n", "n": 4500}
+    assert c.estrategias["base_9s_prop"].corte == {"tipo": "proporcion", "fraccion": 0.035}
+    # base_9s_prop cambia un solo eje: mismo modelo y parámetros que base_9s, otro corte.
+    assert c.estrategias["base_9s"].modelos == c.estrategias["base_9s_prop"].modelos == ["base_lgbm@v1"]
+    assert c.estrategias["base_9s"].params == c.estrategias["base_9s_prop"].params == {}
     assert c.estrategias["br_9s"].modelos == ["br_lgbm@v1"]  # ADR 0023: retadora, con su FE
-    assert all(e.corte["provisorio"] for e in c.estrategias.values())
+    assert c.estrategias["br_9s"].corte == {"tipo": "top_n", "n": 4500}
+    assert not any(e.corte.get("provisorio") for e in c.estrategias.values())  # Q3 cerrada
     assert c.tiempo == Tiempo(limite_s=900, margen_s=720, objetivo_uso_s=600)  # ADR 0018
 
 

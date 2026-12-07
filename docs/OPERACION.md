@@ -88,7 +88,7 @@ En local es lo mismo, con los comandos sin `-nube`.
 Con estos tiempos, en la clase el `ok` llega cerca del minuto 9. Si un mes pasa los 12 min, el reporte lo marca `SIN MARGEN`: no hay que hacer nada en el momento, pero hay que avisar y revisar T6 (lo natural es dejar en producción solo el FE de la campeona).
 
 **Antes de la clase (el día anterior):**
-1. El corte de envíos tiene que estar definido (Q3 de `TASKS.md`). Si sigue el provisorio, el reporte lo muestra en el recuadro `PENDIENTE`.
+1. El corte de envíos está definido (Q3 cerrada, ADR 0025): `base_9s` y `br_9s` top 4.500, `base_9s_prop` el 3,5 % de los clientes. Si alguien vuelve a marcar un corte `provisorio: true`, el reporte lo muestra en el recuadro `PENDIENTE`.
 2. Cada cambio de código o de `produccion.yaml` está desplegado: `make imagen`.
 3. `make estado-nube` muestra 202001–202006 `ok`. Si falta alguno, 202007 no puede entrar: `validar_entrada` exige que cada mes siga al último `ok`.
 4. `make tablero-nube` abre el reporte sin errores.

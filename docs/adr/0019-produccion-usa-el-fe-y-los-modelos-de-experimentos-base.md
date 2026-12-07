@@ -5,6 +5,8 @@
 - Decidió: el alumno (2026-12-05: FE de Pedro, modelos tal cual, sin v1, corte provisorio, sin test de paridad); Claude propone cómo implementarlo
 - Reemplaza: ADR 0011. Modifica: ADR 0009 (cambia qué FE es "el del equipo"; la regla de usarlo tal cual sigue)
 
+> **Nota (2026-12-07):** el ADR 0025 cambia el punto 6: `base_1s` sale, entra `base_9s_prop` (mismo modelo, corte del 3,5 % de los clientes) y el corte de `base_9s` queda fijo en top 4.500.
+
 ## Contexto
 
 Pedro dejó un baseline nuevo en `experimentos/base/` (commit `87a473f`): un FE nuevo (`fe_base.py`), 9 LightGBM (`trial7_seed*.txt`) y `ensamble.json`. El alumno decidió:

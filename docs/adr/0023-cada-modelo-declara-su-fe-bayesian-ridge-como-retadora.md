@@ -6,6 +6,8 @@
 - Nota de numeración: se escribió como 0022; al traer `origin/main`, ese número ya lo tenía el ADR de Pedro Franz (retroactivo de 201911 y 201912), así que este pasó a 0023 antes de pushearse.
 - Modifica: ADR 0019, punto 1 ("todas las estrategias comparten un solo FE"). El resto del 0019 sigue vigente
 
+> **Nota (2026-12-07):** la comparación de 2019 dio que Bayesian Ridge y el base no se distinguen. `br_9s` sigue como retadora, con un corte top 4.500 que ya no es provisorio: ver ADR 0025.
+
 ## Contexto
 
 Pedro subió `experimentos/bayesian_ridge/` (commit `5761653`): otro FE (`fe_bayesian_ridge_v4.py`), su imputador (`imputador.joblib`) y 9 LightGBM (`trial27_seed*.txt`, 1.248 árboles, 201903–201910).

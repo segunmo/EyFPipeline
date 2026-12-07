@@ -20,7 +20,7 @@ def test_tres_meses(mundo):
     assert len(out) == mundo.filas_entrada(202003) and out["enviar"].sum() == 20
     maduras = pd.read_csv(mundo.ruta_reporte("maduras.csv"))
     assert set(maduras["foto_mes"]) == {202001}            # 202001 madura recién con 202003
-    assert set(maduras["estrategia"]) == {"base_9s", "base_1s"}
+    assert set(maduras["estrategia"]) == {"base_9s", "base_1s", "base_9s_prop"}
     html = mundo.ruta_reporte("index.html").read_text(encoding="utf-8")
     assert "Resultados por estrategia" in html and "202003" in html
     curvas = pd.read_csv(mundo.ruta_reporte("curvas.csv"))       # dato nuevo del paso madurar
@@ -139,3 +139,18 @@ def test_huellas_del_fe_por_columna(mundo):
     assert all(len(h) == 64 for h in huellas["columnas"].values())
     # Sin estrategias de Bayesian Ridge no se imputa nada (el mes cuesta lo mismo que antes).
     assert not mundo.al.datos.listar("historia/imputado/")
+
+
+def test_estrategias_que_solo_cambian_el_corte_puntuan_una_vez(mundo, monkeypatch):
+    """base_9s_prop reusa la probabilidad de base_9s (ADR 0025): mismo modelo, otro corte."""
+    from pipeline.estrategias import promedio_lgbm
+    llamadas, original = [], promedio_lgbm.puntuar
+    monkeypatch.setattr(promedio_lgbm, "puntuar",
+                        lambda f, a, p: llamadas.append(dict(p)) or original(f, a, p))
+    assert _correr(mundo, 202001)[0]["estado"] == "ok"
+    assert len(llamadas) == 2                                    # base_9s (= _prop) y base_1s
+    scores = {e: pd.read_parquet(mundo.raiz / "datos" / "scores" / "foto_mes=202001" / f"estrategia={e}" / "data.parquet")
+              for e in ("base_9s", "base_9s_prop")}
+    assert (scores["base_9s"]["probabilidad"] == scores["base_9s_prop"]["probabilidad"]).all()
+    assert scores["base_9s"]["enviar"].sum() == 20
+    assert scores["base_9s_prop"]["enviar"].sum() == round(0.1 * mundo.filas_entrada(202001))

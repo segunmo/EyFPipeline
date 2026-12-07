@@ -39,7 +39,7 @@ from comun.meses import MESES_DASHBOARD, PRIMER_MES, sumar_meses, verificar_mes_
 from pipeline import ledger
 from pipeline.config_produccion import ConfigProduccion, leer_config
 from pipeline.drift import tabla_drift
-from pipeline.estrategias import cargar_estrategia, cortar
+from pipeline.estrategias import cargar_estrategia, cortar, describir
 from pipeline.madurar import metricas_y_curvas
 from pipeline.reparar import reparar
 from pipeline.reporte import generar_reporte
@@ -229,14 +229,19 @@ def _drift(ctx):
 
 def _puntuar(ctx):
     m, al, cfg = ctx["mes"], ctx["al"], ctx["cfg"]
-    cargados, ctx["scores"] = {}, {}
+    cargados, puntuadas, ctx["scores"] = {}, {}, {}
     for e in cfg.estrategias.values():
         features = ctx["features"][_fe_por_estrategia(ctx)[e.id]]  # las del FE de sus modelos
         for ref in e.modelos:
             if ref not in cargados:  # dos estrategias con el mismo modelo lo bajan una sola vez
                 cargados[ref] = cargar_modelo(al.modelos, ref, ctx["trabajo"] / "modelos")
-        probabilidad = cargar_estrategia(e.modulo).puntuar(
-            features, {ref: cargados[ref] for ref in e.modelos}, e.params)
+        # Dos estrategias que solo difieren en el corte (ADR 0025) dan la misma probabilidad:
+        # se puntúa una vez. Puntuar los 9 modelos es lo más caro después de las features.
+        clave = (e.modulo, tuple(e.modelos), repr(sorted(e.params.items())))
+        if clave not in puntuadas:
+            puntuadas[clave] = cargar_estrategia(e.modulo).puntuar(
+                features, {ref: cargados[ref] for ref in e.modelos}, e.params)
+        probabilidad = puntuadas[clave]
         ctx["scores"][e.id] = pd.DataFrame({
             config.ID: features[config.ID].to_numpy(), "probabilidad": probabilidad,
             "enviar": cortar(probabilidad, e.corte)})
@@ -312,12 +317,12 @@ def _tabla_estrategias(cfg: ConfigProduccion) -> pd.DataFrame:
         "estrategia": e.id, "campeona": e.id == cfg.campeona, "modulo": e.modulo,
         "modelos": ", ".join(e.modelos),
         "parametros": ", ".join(f"{k}: {v}" for k, v in e.params.items()) or "—",
-        "corte": f"{e.corte['tipo']} {e.corte.get('n', '')}".strip()} for e in cfg.estrategias.values()])
+        "corte": describir(e.corte)} for e in cfg.estrategias.values()])
 
 
 def _avisos(cfg: ConfigProduccion) -> list[str]:
-    """Decisiones pendientes que el reporte tiene que mostrar (hoy: cortes provisorios, Q3)."""
-    return [f"Corte PROVISORIO en {e.id} ({e.corte['tipo']} {e.corte.get('n')}): falta definir el "
+    """Decisiones pendientes que el reporte tiene que mostrar (un corte marcado `provisorio`)."""
+    return [f"Corte PROVISORIO en {e.id} ({describir(e.corte)}): falta definir el "
             f"corte de envíos (Q3 de TASKS.md), antes de mirar 2020." for e in cfg.estrategias.values()
             if e.corte.get("provisorio")]
 

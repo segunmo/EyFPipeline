@@ -20,7 +20,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T3 | Capacidad de cómputo: ¿alcanza un Cloud Run Job de 8 vCPU? | mediciones de T2 | hecha (2026-12-05, ADR 0020 y 0021) |
 | T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | hecha (T4a 2026-12-05, ADR 0018; T4b 2026-12-06) |
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente (después de T6) |
-| T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | en curso (2026-12-06): código hecho y medido en la nube (peor mes 9:25); falta comparar en 2019 |
+| T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | hecha (2026-12-07, ADR 0025) salvo `make imagen`: BR empata con el base; `base_9s` campeona, cortes fijados |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
 
@@ -30,7 +30,7 @@ Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T
 |---|---|---|
 | Q1 | **Decidido (2026-12-05):** cada mes usa de verdad ≥ 10 min de los 15. Si la inferencia ya los ocupa, bien. Si sobra tiempo, se usa para reentrenar (T5); Optuna no entra en la ventana. Nada de esperas de relleno. | T4, T5 |
 | Q2 | **Decidido (2026-12-05):** los modelos de Pedro (`trial7_seed*.txt`) se usan **tal cual** por ahora. Si hace falta corregirlos (determinismo, `numero_de_cliente`/`foto_mes` como features), se ve después. | T2 |
-| Q3 | **Abierta, con un valor provisorio (2026-12-05):** el corte de envíos no se define todavía. Si hace falta un valor para que corra, se usa uno provisorio, marcado como PENDIENTE en `produccion.yaml` y en el reporte. El definitivo se fija **antes** de mirar 2020. | T2 |
+| Q3 | **Decidido (2026-12-07, ADR 0025):** con la comparación de 2019 (ensamble de 9 semillas, suma de 201909 y 201910): `base_9s` y `br_9s` top 4.500; `base_9s_prop` el 3,5 % de los clientes del mes. Sin `provisorio`. *Antes (2026-12-05): abierta, con 4.500 provisorio.* | T2, T6 |
 | Q4 | **Decidido (2026-12-05):** el v1 **no** se mantiene. El FE pasa a ser el de Pedro (`experimentos/base/fe_base.py`) y se actualiza `comun/features.py`. Puede haber varias estrategias, pero todas con el mismo FE: producción soporta una sola versión de FE. **Modificado (2026-12-06, ADR 0023):** cada modelo declara su FE y producción calcula los que usen las estrategias activas (para sumar Bayesian Ridge). | T2, T6 |
 | Q5 | **Decidido (2026-12-05):** todas las *decisiones* (FE, hiperparámetros, rondas, ventana de meses, corte, campeona) se toman solo con 2019. El pipeline puede reentrenar en la ventana aplicando esa receta fija a los meses que ya maduraron, incluidos los de 2020, con la clase que reconstruye el propio pipeline. Hay que reescribir la regla de meses de `CLAUDE.md` en ese sentido, con un ADR aprobado por el alumno. | T5 |
 | Q6 | **Decidido (2026-12-05):** los 9 `.txt` de `experimentos/base/` ya estaban pusheados (`87a473f`, en `origin/main`), así que se quedan. Es una excepción anotada en `CLAUDE.md`: los modelos nuevos no van a git. **Ampliado (2026-12-06):** el mismo criterio para los 9 `trial27_seed*.txt` y el `imputador.joblib` de `experimentos/bayesian_ridge/` (`5761653`). | T2, T6 |
@@ -283,8 +283,8 @@ ADR 0023 (aprobado el 2026-12-06). Pedro subió `experimentos/bayesian_ridge/` (
    - Tests: `tests/test_features_br.py`, `tests/test_br_produccion.py` y los de `test_catalogo`.
 2. **Medir en local (M4):** con almacenes aparte, sin tocar `work/local`. Ver "Medido".
 3. **Hecho (2026-12-06), ver "Medido".** Medir en la nube: `make imagen`, `make publicar-br-nube`, `make reset-nube` y `make simular-nube`. Hay que confirmar que el peor mes entra en los 12 min de margen y estimar 202009. Si no entra, en este orden: sacar `base_1s`, estado incremental de los `hist_*` o revisar el ADR 0020.
-4. **Comparar en 2019 (necesita OK del alumno para Cloud Batch):** base contra Bayesian Ridge, cada uno con sus hiperparámetros, 9 semillas, entrenado con 201903–08 y evaluado en 201910 como ensamble, en linux/amd64 (ADR 0021). Sale la campeona y la curva de ganancia según la cantidad de envíos de cada uno, para fijar Q3 por estrategia.
-5. Con el resultado de 4: la campeona y los cortes en `produccion.yaml` (sin `provisorio`) y `make imagen`.
+4. **Hecho (2026-12-07), ver "Notas al cerrar".** Comparar en 2019 (necesita OK del alumno para Cloud Batch): base contra Bayesian Ridge, cada uno con sus hiperparámetros, 9 semillas, entrenado con 201903–08 y evaluado en 201910 como ensamble, en linux/amd64 (ADR 0021). Sale la campeona y la curva de ganancia según la cantidad de envíos de cada uno, para fijar Q3 por estrategia.
+5. **Hecho (2026-12-07, ADR 0025) salvo `make imagen`:** la campeona y los cortes en `produccion.yaml` (sin `provisorio`). Falta `make imagen` con OK del alumno.
 
 ### Medido
 
@@ -318,6 +318,27 @@ ADR 0023 (aprobado el 2026-12-06). Pedro subió `experimentos/bayesian_ridge/` (
 - **Cómo se recupera margen, si hace falta:** el paso 4 (comparación en 2019) decide la campeona. Si la perdedora sale de producción, el mes vuelve a un solo FE (~5 min). Sacar `base_1s` ahorra poco (un modelo, ~15 s).
 
 - **Chequeo de cordura del port** (no sirve para decidir: es 2020, Q5): en los meses con clase madura, `br_9s` da una AUC de 0,95–0,96, a la par del base. Coincide en ~85% de los elegidos con `base_9s` (Jaccard del top). Un FE mal portado daría una AUC mucho más baja.
+
+### Notas al cerrar T6 (2026-12-07)
+
+**Segunda corrida completa en la nube (después del merge con el tablero, 2026-12-06).** `make imagen`, `make reset-nube`, `make retroactivo-nube` (201911 y 201912 en el job, ADR 0024) y `make simular-nube` 202001–06: todo `ok`. Totales con la espera: 202001 7:38, 202002 6:04, 202003 6:12, 202004 9:20, 202005 9:09, **202006 9:42 (el peor)**. 202009 sigue estimado en ~11 min.
+
+**Comparación de 2019** (`make entrenar ETAPA=comparar_2019`, Cloud Batch e2-highmem-16 spot, ~520 s por semilla del base). Ensamble de 9 semillas entrenado con 201903–08:
+
+| | 201909: ganancia máx. / envíos / AUC | 201910: ganancia máx. / envíos / AUC | Semillas sueltas (09 / 10) |
+|---|---|---|---|
+| base | 275,5 M / 4.541 / 0,9195 | 292,5 M / 3.682 / 0,9265 | 270,3 ± 2,7 / 290,7 ± 1,7 M |
+| Bayesian Ridge | 271,1 M / 5.500 / 0,9184 | 293,8 M / 3.315 / 0,9232 | 268,9 ± 5,0 / 290,4 ± 3,0 M |
+
+- **Bootstrap pareado por clientes** (1.000 remuestreos, BR − base): 201910 +0,7 M, IC 90 % [−6,0; +7,3], BR gana en el 56 %; 201909 −3,6 M, IC 90 % [−11,3; +4,3]. **No se distinguen.** La ventaja de octubre con una semilla (+7 M) era ruido.
+- **Corte del base**, suma de 201909 + 201910: 4.250 → 552,8 M; 4.500 → 555,5; 4.750 → 556,0; 5.000 → 551,1. Suavizada (±500), el máximo cae en 4.530. 4.500 da el 96,4 % del máximo en el peor de los dos meses.
+- **Corte proporcional del base:** 3,3 % → 555,5 M; 3,4 % → 558,0; **3,5 % → 558,3** (97,5 % del máximo en el peor mes); 3,6 % → 556,4.
+- **Decisión (ADR 0025, aprobada por el alumno):**
+  - `base_9s` sigue campeona, con top 4.500.
+  - `br_9s` queda como retadora, con top 4.500.
+  - `base_9s_prop` (3,5 %) reemplaza a `base_1s`, y `puntuar` reusa la probabilidad de `base_9s`.
+  - Si 202009 se acerca a 15 min, se saca `br_9s`.
+- Tests: `test_estrategias` (corte `proporcion`, config real) y `test_punta_a_punta` (las estrategias que solo cambian el corte puntúan una vez).
 
 ## Pendientes sueltos (no son tareas grandes)
 

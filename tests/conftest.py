@@ -127,7 +127,10 @@ class Mundo:
         self.cfg = ConfigProduccion(campeona="base_9s", estrategias={
             "base_9s": Estrategia("base_9s", "promedio_lgbm", ["base_lgbm@v1"], corte, {}),
             "base_1s": Estrategia("base_1s", "promedio_lgbm", ["base_lgbm@v1"], corte,
-                                      {"semillas": [semillas[0]]})},
+                                      {"semillas": [semillas[0]]}),
+            # Mismo modelo que base_9s, otro corte (ADR 0025): ~10 % de los clientes del mes.
+            "base_9s_prop": Estrategia("base_9s_prop", "promedio_lgbm", ["base_lgbm@v1"],
+                                       {"tipo": "proporcion", "fraccion": 0.1}, {})},
             tiempo=Tiempo(limite_s=900, margen_s=720, objetivo_uso_s=600))
         if con_br:
             self._publicar_br(rutas, y, semillas)
