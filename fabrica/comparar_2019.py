@@ -1,0 +1,241 @@
+"""Etapa `comparar_2019`: base contra Bayesian Ridge, en igualdad de condiciones (T6, ADR 0022).
+
+Pregunta: ¿cuál de los dos modelos de Pedro va de campeona, y con qué corte de envíos (Q3)?
+Pedro los comparó con UNA semilla. Acá cada uno se entrena con su receta (params y rondas de su
+ensamble final, referencia/recetas_2019.json) y las 9 semillas de producción, con 201903–201908,
+y se evalúa el ENSAMBLE (promedio de las 9) en 201909 y 201910. Solo 2019 (Q5).
+
+- 201910 es el mes limpio: ninguno de los dos lo vio al elegir hiperparámetros.
+- 201909 es el mes con el que Optuna eligió hiperparámetros y rondas de cada modelo: va como
+  referencia y favorece a los dos por igual.
+
+Cada modelo usa SU FE, el mismo código que producción (comun/features.py y
+comun/features_br.py, con el imputador del catálogo verificado por sha256), sobre la historia
+sembrada de 2019 (historia/reparado y historia/clase del almacén de datos).
+
+Receta de entrenamiento, la de las notebooks de Pedro:
+- etiqueta 1 = BAJA_1 o BAJA_2 (clase_binaria2), 0 = CONTINUA;
+- pesos 1 / 1,00001 (BAJA_1) / 1,00002 (BAJA_2), como en sus notebooks (no cambian nada a efectos
+  prácticos, pero así la receta es la suya);
+- además, deterministic=True y force_row_wise=True (CLAUDE.md). Pedro no los usó (DESVÍO D13);
+  acá se aplican a los dos modelos por igual, así que la comparación sigue siendo pareja.
+
+Salidas en el almacén de datos, en fabrica/comparar_2019/:
+- predicciones/<modelo>/seed=<s>.parquet: el checkpoint de cada modelo entrenado. La etapa es
+  idempotente: si Cloud Batch la corta (spot), al reintentar sigue desde el último.
+- resumen.json y curvas.csv: AUC, ganancia máxima y envíos óptimos del ensamble y de cada semilla,
+  y la curva de ganancia del ensamble de 1.000 a 10.000 envíos, cada 250.
+
+Correr: python -m fabrica comparar_2019 [--modelos base br] [--semillas 1977 ...] [--rondas N]
+(--rondas y --semillas son para pruebas: la comparación de verdad usa las de la receta y config).
+"""
+import argparse
+import io
+import json
+import tempfile
+import time
+from pathlib import Path
+
+import duckdb
+import lightgbm as lgb
+import numpy as np
+import pandas as pd
+
+from comun import config, features, features_br
+from comun.almacen import Almacen, almacenes_desde_entorno
+from comun.catalogo import FES, bajar_archivo, leer_manifiesto
+from comun.ganancia import ganancia_acumulada
+from comun.meses import verificar_meses
+from comun.metricas import auc
+
+RECETAS = config.RAIZ / "referencia" / "recetas_2019.json"
+MESES_AJUSTE = verificar_meses(range(201903, 201909), "ajuste")
+MES_SELECCION = verificar_meses([201909], "seleccion")[0]
+MES_TEST = verificar_meses([201910], "test")[0]
+CARPETA = "fabrica/comparar_2019/"
+GRILLA = np.arange(1000, 10_001, 250)  # envíos en los que se informa la curva
+PESOS = {"BAJA_1": 1.00001, "BAJA_2": 1.00002}  # el truco de Pedro para distinguir las clases
+
+
+def _leer(almacen: Almacen, rel: str) -> pd.DataFrame:
+    return pd.read_parquet(io.BytesIO(almacen.leer_bytes(rel)))
+
+
+def _escribir(almacen: Almacen, rel: str, df: pd.DataFrame) -> None:
+    buf = io.BytesIO()
+    df.to_parquet(buf, index=False)
+    almacen.escribir_bytes(rel, buf.getvalue())
+
+
+def _historia(datos: Almacen, tmp: Path, ultimo: int, tipo: str = "reparado") -> list[Path]:
+    """Baja historia/<tipo> de 201901 a `ultimo` (los hist_* necesitan toda la historia)."""
+    meses = [m for m in range(201901, ultimo + 1) if 1 <= m % 100 <= 12]
+    return [datos.bajar(f"historia/{tipo}/foto_mes={m}/data.parquet", tmp / tipo / f"{m}.parquet") for m in meses]
+
+
+def _vista(con, rutas: list[Path]) -> None:
+    lista = ", ".join(f"'{r.as_posix()}'" for r in rutas)
+    con.execute(f"CREATE OR REPLACE VIEW historia AS SELECT * FROM read_parquet([{lista}], union_by_name=true)")
+
+
+def matrices(al, modelo_ref: str, tmp: Path) -> dict[int, pd.DataFrame]:
+    """Features del FE del modelo para 201903–201910, mes por mes, en float32 (memoria: el FE de
+    Bayesian Ridge tiene 3.026 columnas), con la clase pegada."""
+    man = leer_manifiesto(al.modelos, modelo_ref)
+    meses = [*MESES_AJUSTE, MES_SELECCION, MES_TEST]
+    rutas = _historia(al.datos, tmp, max(meses))
+    con = duckdb.connect()
+    con.execute("SET enable_progress_bar = false")
+    try:
+        if FES[man.fe_version] is None:
+            _vista(con, rutas)
+            calcular = features.calcular_features
+        else:
+            # Bayesian Ridge: imputar la historia con el imputador PUBLICADO (sha256 verificado),
+            # el mismo que usa producción; se ajustó con 201903–201908, así que no vio 09 ni 10.
+            art = features_br.cargar_imputador(
+                bajar_archivo(al.modelos, modelo_ref, man, FES[man.fe_version], tmp / "modelos"))
+            _vista(con, rutas)
+            imputado = pd.concat([features_br.imputar_mes(con, "historia", m, art)
+                                  for m in range(201901, max(meses) + 1) if 1 <= m % 100 <= 12])
+            con.register("imputado_df", imputado)
+            con.execute("CREATE TABLE imputado AS SELECT * FROM imputado_df")
+            con.unregister("imputado_df")
+            del imputado
+            con.execute("CREATE OR REPLACE VIEW historia AS SELECT * FROM imputado")
+            calcular = features_br.calcular_features_br
+        clase = pd.concat([_leer(al.datos, f"historia/clase/foto_mes={m}/data.parquet") for m in meses])
+        salida = {}
+        for m in meses:
+            X = calcular(con, "historia", [m])
+            if list(X.columns) != man.features:
+                raise ValueError(f"{modelo_ref}: las features de {m} no son las del manifiesto")
+            # Las claves se toman ANTES de pasar a float32: en float32 un numero_de_cliente pierde
+            # precisión y el cruce con la clase falla. Como feature (DESVÍO D5) sí va en float32,
+            # igual en los dos modelos: con max_bin 31 el redondeo no cambia los cortes.
+            claves = X[[config.ID]].astype("int64").assign(**{config.MES: m})
+            X = X.astype(np.float32)
+            X = X.join(claves.merge(clase, on=[config.ID, config.MES], how="left")[[config.CLASE]])
+            if X[config.CLASE].isna().any():
+                raise ValueError(f"{m}: hay clientes sin clase (la siembra la tiene completa hasta 201910)")
+            salida[m] = X
+            print(f"[{modelo_ref}] features {m}: {X.shape}", flush=True)
+        return salida
+    finally:
+        con.close()
+
+
+def entrenar_y_predecir(datos_mes: dict[int, pd.DataFrame], receta: dict, semilla: int,
+                        rondas: int) -> dict[int, np.ndarray]:
+    """Un LightGBM con la receta de Pedro y 201903–201908; devuelve las probabilidades de 09 y 10."""
+    train = pd.concat([datos_mes[m] for m in MESES_AJUSTE])
+    clase = train.pop(config.CLASE)
+    y = clase.isin(config.POSITIVOS_MODELO).astype(int).to_numpy()
+    w = clase.map(PESOS).fillna(1.0).to_numpy()
+    params = receta["params"] | {"seed": semilla, "deterministic": True, "force_row_wise": True}
+    modelo = lgb.train(params, lgb.Dataset(train, label=y, weight=w, params=params), num_boost_round=rondas)
+    del train
+    return {m: modelo.predict(datos_mes[m].drop(columns=[config.CLASE])) for m in (MES_SELECCION, MES_TEST)}
+
+
+def _metricas(clase: pd.Series, p: np.ndarray) -> dict:
+    g = ganancia_acumulada(clase.to_numpy(), p)
+    k = int(np.argmax(g))
+    return {"auc": auc((clase == config.POSITIVO_GANANCIA).astype(int).to_numpy(), p),
+            "ganancia_max": float(g[k]), "envios_optimos": k,
+            # más envíos que clientes (solo en los tests chicos): se estimula a todos
+            "curva": g[np.minimum(GRILLA, len(g) - 1)].tolist()}
+
+
+def resumir(al, modelos: list[str], semillas: list[int], datos_clase: dict[int, pd.Series]) -> dict:
+    """Ensamble (promedio de las semillas) y cada semilla, en 201909 y 201910."""
+    resumen = {"meses_ajuste": MESES_AJUSTE, "semillas": semillas, "grilla_envios": GRILLA.tolist(),
+               "modelos": {}}
+    filas = []
+    for nombre in modelos:
+        preds = {s: _leer(al.datos, f"{CARPETA}predicciones/{nombre}/seed={s}.parquet") for s in semillas}
+        por_mes = {}
+        for m in (MES_SELECCION, MES_TEST):
+            clase = datos_clase[m]
+            ps = {s: preds[s][str(m)].to_numpy()[:len(clase)] for s in semillas}  # sin el relleno
+            ens = _metricas(clase, np.mean(list(ps.values()), axis=0))
+            por_semilla = {s: _metricas(clase, p) for s, p in ps.items()}
+            gan = np.array([v["ganancia_max"] for v in por_semilla.values()])
+            por_mes[str(m)] = {"ensamble": ens, "semillas_ganancia_max_media": float(gan.mean()),
+                               "semillas_ganancia_max_desvio": float(gan.std(ddof=1)) if len(gan) > 1 else 0.0,
+                               "por_semilla": {str(s): {k: v for k, v in r.items() if k != "curva"}
+                                               for s, r in por_semilla.items()}}
+            filas += [{"modelo": nombre, "foto_mes": m, "envios": int(e), "ganancia": g}
+                      for e, g in zip(GRILLA, ens["curva"])]
+        resumen["modelos"][nombre] = por_mes
+    al.datos.escribir_bytes(CARPETA + "resumen.json", json.dumps(resumen, indent=1).encode())
+    buf = io.BytesIO()
+    pd.DataFrame(filas).to_csv(buf, index=False)
+    al.datos.escribir_bytes(CARPETA + "curvas.csv", buf.getvalue())
+    return resumen
+
+
+def _clase_eval(datos: Almacen) -> dict[int, pd.Series]:
+    """La clase de 09 y 10 en el orden de las features (numero_de_cliente creciente)."""
+    return {m: _leer(datos, f"historia/clase/foto_mes={m}/data.parquet").sort_values(config.ID)[config.CLASE]
+            .reset_index(drop=True) for m in (MES_SELECCION, MES_TEST)}
+
+
+def comparar(al, modelos: list[str], semillas: list[int], rondas: int | None = None) -> dict:
+    recetas = json.loads(RECETAS.read_text())["recetas"]
+    clase_eval = _clase_eval(al.datos)
+    with tempfile.TemporaryDirectory() as tmp:
+        for nombre in modelos:
+            receta = recetas[nombre]
+            faltan = [s for s in semillas
+                      if not al.datos.existe(f"{CARPETA}predicciones/{nombre}/seed={s}.parquet")]
+            if not faltan:
+                print(f"[{nombre}] las {len(semillas)} semillas ya estaban (checkpoint)", flush=True)
+                continue
+            datos_mes = matrices(al, receta["modelo"], Path(tmp) / nombre)
+            for m, clase in clase_eval.items():  # el orden de las filas tiene que ser el de la clase
+                if not datos_mes[m][config.CLASE].reset_index(drop=True).equals(clase):
+                    raise ValueError(f"{nombre} {m}: las filas no están en el orden de la clase")
+            for s in faltan:
+                t0 = time.perf_counter()
+                p = entrenar_y_predecir(datos_mes, receta, s, rondas or receta["rondas"])
+                _escribir(al.datos, f"{CARPETA}predicciones/{nombre}/seed={s}.parquet", _por_mes_desigual(p))
+                print(f"[{nombre}] semilla {s}: {time.perf_counter() - t0:.0f} s", flush=True)
+            del datos_mes
+    resumen = resumir(al, modelos, semillas, clase_eval)
+    imprimir(resumen)
+    return resumen
+
+
+def imprimir(resumen: dict) -> None:
+    for nombre, r in resumen["modelos"].items():
+        for m, x in r.items():
+            e = x["ensamble"]
+            print(f"{nombre} {m}: ganancia ensamble {e['ganancia_max'] / 1e6:.1f} M en {e['envios_optimos']} envíos, "
+                  f"AUC {e['auc']:.4f}; semillas {x['semillas_ganancia_max_media'] / 1e6:.1f} ± "
+                  f"{x['semillas_ganancia_max_desvio'] / 1e6:.1f} M", flush=True)
+
+
+def _por_mes_desigual(p: dict[int, np.ndarray]) -> pd.DataFrame:
+    """09 y 10 tienen distinta cantidad de clientes: una columna por mes, con NaN de relleno al final."""
+    n = max(len(v) for v in p.values())
+    return pd.DataFrame({str(m): np.pad(v, (0, n - len(v)), constant_values=np.nan) for m, v in p.items()})
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--modelos", nargs="+", default=["base", "br"], choices=["base", "br"])
+    p.add_argument("--semillas", nargs="+", type=int, default=config.SEMILLAS_BASE)
+    p.add_argument("--rondas", type=int, help="solo para pruebas: pisa las rondas de la receta")
+    p.add_argument("--ver", action="store_true", help="solo imprime el resumen ya guardado (no entrena)")
+    args = p.parse_args(argv)
+    al = almacenes_desde_entorno()
+    if args.ver:
+        imprimir(json.loads(al.datos.leer_bytes(CARPETA + "resumen.json")))
+        return 0
+    comparar(al, args.modelos, args.semillas, args.rondas)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

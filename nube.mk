@@ -3,7 +3,7 @@
 # `gcloud auth login` y `gcloud auth application-default login` (make chequear lo verifica).
 # OJO: levantar, destruir, imagen, sembrar-nube, publicar-base-nube, publicar-br-nube, subir, simular-nube,
 # reset-nube, reprocesar-nube y entrenar CREAN, CAMBIAN o BORRAN cosas en el proyecto.
-# Solo leen: chequear, tf-init, plan, estado-nube, tablero-nube, logs.
+# Solo leen: chequear, tf-init, plan, estado-nube, tablero-nube, logs, comparacion-nube.
 TF_BOOT := terraform -chdir=infra/terraform/bootstrap
 TF := terraform -chdir=infra/terraform/main
 out = $(shell $(TF) output -raw $(1))
@@ -13,7 +13,7 @@ MAQUINA ?= e2-standard-8
 
 .PHONY: chequear tf-init plan levantar destruir imagen imagen-build sembrar-nube \
 	    publicar-base-nube publicar-br-nube subir simular-nube reset-nube reprocesar-nube estado-nube \
-	    tablero-nube logs entrenar
+	    tablero-nube logs entrenar comparacion-nube
 
 chequear:           ## verifica herramientas y credenciales, y dice qué falta
 	@command -v gcloud >/dev/null || (echo "falta gcloud: https://cloud.google.com/sdk/docs/install" && exit 1)
@@ -79,6 +79,9 @@ tablero-nube:       ## baja el reporte y lo abre
 
 logs:               ## make logs MES=202003: las líneas del job para ese mes
 	gcloud logging read 'resource.type="cloud_run_job" AND textPayload:"[$(MES)]"' --limit 200 --format 'value(textPayload)' --order asc
+
+comparacion-nube:   ## imprime el resumen de la etapa comparar_2019 (solo lee)
+	$(NUBE) $(PY) -m fabrica.comparar_2019 --ver
 
 entrenar:           ## make entrenar ETAPA=<etapa> [MAQUINA=e2-standard-8]: Batch en spot
 	IMAGEN=$(call out,imagen) ETAPA=$(ETAPA) MAQUINA=$(MAQUINA) SA_FABRICA=$(call out,sa_fabrica) \
