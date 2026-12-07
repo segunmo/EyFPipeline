@@ -340,6 +340,21 @@ ADR 0023 (aprobado el 2026-12-06). Pedro subió `experimentos/bayesian_ridge/` (
   - Si 202009 se acerca a 15 min, se saca `br_9s`.
 - Tests: `test_estrategias` (corte `proporcion`, config real) y `test_punta_a_punta` (las estrategias que solo cambian el corte puntúan una vez).
 
+**Tercera corrida completa en la nube, con la configuración del ADR 0025 (2026-12-07).** Con OK del alumno: `make imagen`, `reset-nube`, `retroactivo-nube` (12 min los dos meses) y `simular-nube`. Todo `ok`. Segundos por mes (el total incluye la espera desde la subida):
+
+| Mes | `imputar` | `features` (2 FE) | `puntuar` | **Total** |
+|---|---|---|---|---|
+| 202001 | 21 | 187 | 128 | **463 (7:43)** |
+| 202002 | 18 | 135 | 85 | **328 (5:28)** |
+| 202003 | 19 | 175 | 86 | **386 (6:26)** |
+| 202004 | 22 | 204 | 146 | **463 (7:43)** |
+| 202005 | 19 | 181 | 99 | **440 (7:20)** |
+| 202006 | 37 | 284 | 153 | **615 (10:15)** |
+
+- El peor mes subió de 9:42 a 10:15 por variabilidad de Cloud Run (`features` 284 s contra ~245; el código de features no cambió). 202009 queda estimado en ~11–12 min: **justo en el margen de 12**. Si el ensayo previo a la clase se pasa, se saca `br_9s` (ADR 0025, punto 4).
+- Ganancia real, 201911–202004 (solo informativa: 2020 no decide nada, Q5): `base_9s` 1.324,4 M, `br_9s` 1.321,1 M, `base_9s_prop` 1.303,1 M. `base_9s_prop` pierde sobre todo en 202002 (13,3 contra 27,0 M), el mes de óptimo en 1.265 envíos: mandar más envíos ahí cuesta más.
+- El reporte ya no muestra PENDIENTE. Alertas: las mismas de antes (202006 rojo por calidad de datos; 202002 pérdida por corte).
+
 ## Pendientes sueltos (no son tareas grandes)
 
 - ~~ADR 0017 (Eventarc sin dead-letter)~~: **aceptado** el 2026-12-05. No se usa dead-letter queue.
