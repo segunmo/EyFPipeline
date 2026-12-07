@@ -140,3 +140,16 @@ def test_reprocesar_nube_lanza_el_job(entorno, monkeypatch):
     assert not mundo.al.datos.existe("ledger/202003.json")
     assert comandos == [["gcloud", "run", "jobs", "execute", "produccion", "--region", "us-central1",
                          "--args=pipeline.produccion,202003", "--wait"]]
+
+
+def test_retroactivo_en_la_nube_no_cambia_de_proceso(monkeypatch):
+    """Los almacenes gs:// no se pueden pasar a otro proceso (cliente de GCS): en la nube el
+    retroactivo corre en el mismo proceso del job de Cloud Run (ADR 0024)."""
+    from pipeline import operar
+    llamados = []
+    monkeypatch.setattr(operar, "_es_nube", lambda al: True)
+    monkeypatch.setattr(operar, "leer_config", lambda: None)
+    monkeypatch.setattr(operar, "puntuar_retroactivo", lambda mes, *a: llamados.append(mes))
+    monkeypatch.setattr(operar, "_en_proceso_nuevo", lambda *a, **k: (_ for _ in ()).throw(AssertionError("cambió de proceso")))
+    assert operar.retroactivo(object()) == 0
+    assert llamados == [201911, 201912]

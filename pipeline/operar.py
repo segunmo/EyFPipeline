@@ -101,7 +101,13 @@ def retroactivo(al: Almacenes) -> int:
     for mes in MESES_DASHBOARD:
         inicio = time.monotonic()
         with tempfile.TemporaryDirectory() as trabajo:
-            _en_proceso_nuevo(puntuar_retroactivo, mes, al, leer_config(), Path(trabajo))
+            if _es_nube(al):
+                # En la nube corre dentro del job de Cloud Run (ADR 0024), que ya es un proceso
+                # nuevo. Y no se puede pasar a otro proceso: los almacenes gs:// llevan un cliente
+                # de GCS que no se serializa (falló así en la primera prueba en la nube).
+                puntuar_retroactivo(mes, al, leer_config(), Path(trabajo))
+            else:
+                _en_proceso_nuevo(puntuar_retroactivo, mes, al, leer_config(), Path(trabajo))
         print(f"[{mes}] puntuado (retroactivo) en {time.monotonic() - inicio:.0f}s", flush=True)
     return 0
 
