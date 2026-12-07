@@ -1,4 +1,10 @@
-"""Etapa `comparar_2019`: base contra Bayesian Ridge, en igualdad de condiciones (T6, ADR 0023).
+"""Etapa `comparar_2019`: modelos candidatos contra el base, en igualdad de condiciones (T6, T7).
+
+Modelos (referencia/recetas_2019.json):
+- `base`: el baseline de Pedro (FE equipo-v2).
+- `br`: Bayesian Ridge de Pedro (FE bayesian-ridge-v4, ADR 0023). Comparado en T6.
+- `drift`: experimento A de T7. El MISMO modelo que `base` (params, rondas, semillas, meses) con
+  el FE equipo-v2-drift (comun/features_drift.py): un solo eje cambia, el tratamiento del drift.
 
 Pregunta: ¿cuál de los dos modelos de Pedro va de campeona, y con qué corte de envíos (Q3)?
 Pedro los comparó con UNA semilla. Acá cada uno se entrena con su receta (params y rondas de su
@@ -9,9 +15,11 @@ y se evalúa el ENSAMBLE (promedio de las 9) en 201909 y 201910. Solo 2019 (Q5).
 - 201909 es el mes con el que Optuna eligió hiperparámetros y rondas de cada modelo: va como
   referencia y favorece a los dos por igual.
 
-Cada modelo usa SU FE, el mismo código que producción (comun/features.py y
-comun/features_br.py, con el imputador del catálogo verificado por sha256), sobre la historia
-sembrada de 2019 (historia/reparado y historia/clase del almacén de datos).
+Cada modelo usa SU FE, el mismo código que producción (comun/features.py,
+comun/features_br.py con el imputador del catálogo verificado por sha256, y
+comun/features_drift.py), sobre la historia sembrada de 2019 (historia/reparado y historia/clase
+del almacén de datos). La receta dice el FE en `fe`; si no lo dice, es el del manifiesto de
+`modelo`. `modelo` da además la lista de columnas esperada.
 
 Receta de entrenamiento, la de las notebooks de Pedro:
 - etiqueta 1 = BAJA_1 o BAJA_2 (clase_binaria2), 0 = CONTINUA;
@@ -25,8 +33,12 @@ Salidas en el almacén de datos, en fabrica/comparar_2019/:
   idempotente: si Cloud Batch la corta (spot), al reintentar sigue desde el último.
 - resumen.json y curvas.csv: AUC, ganancia máxima y envíos óptimos del ensamble y de cada semilla,
   y la curva de ganancia del ensamble de 1.000 a 10.000 envíos, cada 250.
+- En resumen.json, `contra_base`: bootstrap pareado por clientes de la diferencia de ganancia
+  máxima de cada modelo contra el base (mismos clientes remuestreados para los dos), con su
+  intervalo del 90 % y la proporción de remuestreos en que gana el modelo.
 
-Correr: python -m fabrica comparar_2019 [--modelos base br] [--semillas 1977 ...] [--rondas N]
+Correr: python -m fabrica comparar_2019 [--modelos base br drift] [--semillas 1977 ...] [--rondas N]
+Por defecto corre todas las recetas; las que ya tienen sus checkpoints no se reentrenan.
 (--rondas y --semillas son para pruebas: la comparación de verdad usa las de la receta y config).
 """
 import argparse
@@ -41,7 +53,7 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
-from comun import config, features, features_br
+from comun import config, features, features_br, features_drift
 from comun.almacen import Almacen, almacenes_desde_entorno
 from comun.catalogo import FES, bajar_archivo, leer_manifiesto
 from comun.ganancia import ganancia_acumulada
@@ -55,6 +67,8 @@ MES_TEST = verificar_meses([201910], "test")[0]
 CARPETA = "fabrica/comparar_2019/"
 GRILLA = np.arange(1000, 10_001, 250)  # envíos en los que se informa la curva
 PESOS = {"BAJA_1": 1.00001, "BAJA_2": 1.00002}  # el truco de Pedro para distinguir las clases
+REMUESTREOS = 1000     # bootstrap pareado contra el base
+CORTE_PRODUCCION = 4500  # top_n de base_9s y br_9s (ADR 0025): la ganancia que importa en producción
 
 
 def _leer(almacen: Almacen, rel: str) -> pd.DataFrame:
@@ -78,23 +92,31 @@ def _vista(con, rutas: list[Path]) -> None:
     con.execute(f"CREATE OR REPLACE VIEW historia AS SELECT * FROM read_parquet([{lista}], union_by_name=true)")
 
 
-def matrices(al, modelo_ref: str, tmp: Path) -> dict[int, pd.DataFrame]:
-    """Features del FE del modelo para 201903–201910, mes por mes, en float32 (memoria: el FE de
-    Bayesian Ridge tiene 3.026 columnas), con la clase pegada."""
+def matrices(al, modelo_ref: str, tmp: Path, fe_version: str | None = None) -> dict[int, pd.DataFrame]:
+    """Features de `fe_version` (por defecto, el FE del modelo) para 201903–201910, mes por mes, en
+    float32 (memoria: el FE de Bayesian Ridge tiene 3.026 columnas), con la clase pegada."""
     man = leer_manifiesto(al.modelos, modelo_ref)
+    fe_version = fe_version or man.fe_version
     meses = [*MESES_AJUSTE, MES_SELECCION, MES_TEST]
     rutas = _historia(al.datos, tmp, max(meses))
     con = duckdb.connect()
     con.execute("SET enable_progress_bar = false")
     try:
-        if FES[man.fe_version] is None:
+        if fe_version == features_drift.FE_VERSION:
+            # Experimento A (T7): la historia con el tratamiento de drift; percentil y moda se
+            # calculan dentro de cada mes, así que tratar toda la historia junta no mira adelante.
+            _vista(con, rutas)
+            features_drift.historia_drift(con, "historia", "historia_tratada")
+            con.execute("CREATE OR REPLACE VIEW historia AS SELECT * FROM historia_tratada")
+            calcular = features_drift.calcular_features_drift
+        elif FES[fe_version] is None:
             _vista(con, rutas)
             calcular = features.calcular_features
         else:
             # Bayesian Ridge: imputar la historia con el imputador PUBLICADO (sha256 verificado),
             # el mismo que usa producción; se ajustó con 201903–201908, así que no vio 09 ni 10.
             art = features_br.cargar_imputador(
-                bajar_archivo(al.modelos, modelo_ref, man, FES[man.fe_version], tmp / "modelos"))
+                bajar_archivo(al.modelos, modelo_ref, man, FES[fe_version], tmp / "modelos"))
             _vista(con, rutas)
             imputado = pd.concat([features_br.imputar_mes(con, "historia", m, art)
                                   for m in range(201901, max(meses) + 1) if 1 <= m % 100 <= 12])
@@ -151,14 +173,15 @@ def resumir(al, modelos: list[str], semillas: list[int], datos_clase: dict[int, 
     """Ensamble (promedio de las semillas) y cada semilla, en 201909 y 201910."""
     resumen = {"meses_ajuste": MESES_AJUSTE, "semillas": semillas, "grilla_envios": GRILLA.tolist(),
                "modelos": {}}
-    filas = []
+    filas, ensambles = [], {}
     for nombre in modelos:
         preds = {s: _leer(al.datos, f"{CARPETA}predicciones/{nombre}/seed={s}.parquet") for s in semillas}
         por_mes = {}
         for m in (MES_SELECCION, MES_TEST):
             clase = datos_clase[m]
             ps = {s: preds[s][str(m)].to_numpy()[:len(clase)] for s in semillas}  # sin el relleno
-            ens = _metricas(clase, np.mean(list(ps.values()), axis=0))
+            ensambles[nombre, m] = np.mean(list(ps.values()), axis=0)
+            ens = _metricas(clase, ensambles[nombre, m])
             por_semilla = {s: _metricas(clase, p) for s, p in ps.items()}
             gan = np.array([v["ganancia_max"] for v in por_semilla.values()])
             por_mes[str(m)] = {"ensamble": ens, "semillas_ganancia_max_media": float(gan.mean()),
@@ -168,11 +191,39 @@ def resumir(al, modelos: list[str], semillas: list[int], datos_clase: dict[int, 
             filas += [{"modelo": nombre, "foto_mes": m, "envios": int(e), "ganancia": g}
                       for e, g in zip(GRILLA, ens["curva"])]
         resumen["modelos"][nombre] = por_mes
+    if "base" in modelos:
+        resumen["contra_base"] = {
+            nombre: {str(m): contra_base(datos_clase[m], ensambles["base", m], ensambles[nombre, m])
+                     for m in (MES_SELECCION, MES_TEST)}
+            for nombre in modelos if nombre != "base"}
     al.datos.escribir_bytes(CARPETA + "resumen.json", json.dumps(resumen, indent=1).encode())
     buf = io.BytesIO()
     pd.DataFrame(filas).to_csv(buf, index=False)
     al.datos.escribir_bytes(CARPETA + "curvas.csv", buf.getvalue())
     return resumen
+
+
+def contra_base(clase: pd.Series, p_base: np.ndarray, p_otro: np.ndarray) -> dict:
+    """Bootstrap pareado por clientes: diferencia (otro − base) de la ganancia máxima y de la
+    ganancia en el corte de producción. Los dos modelos se miden sobre la MISMA muestra de
+    clientes en cada remuestreo, así la diferencia no carga el ruido de qué clientes tocaron."""
+    pago = np.where(clase.to_numpy() == config.POSITIVO_GANANCIA, config.GANANCIA_ACIERTO,
+                    -config.COSTO_ESTIMULO).astype(np.float64)
+    rng = np.random.default_rng(config.SEMILLA)
+    dif_max, dif_corte = [], []
+    for _ in range(REMUESTREOS):
+        i = rng.integers(0, len(pago), len(pago))
+        g_b = np.cumsum(pago[i][np.argsort(-p_base[i], kind="stable")])
+        g_o = np.cumsum(pago[i][np.argsort(-p_otro[i], kind="stable")])
+        k = min(CORTE_PRODUCCION, len(pago)) - 1
+        dif_max.append(g_o.max() - g_b.max())
+        dif_corte.append(g_o[k] - g_b[k])
+
+    def resumen(d):
+        d = np.asarray(d)
+        return {"media": float(d.mean()), "ic90": [float(np.quantile(d, 0.05)), float(np.quantile(d, 0.95))],
+                "prob_gana": float((d > 0).mean())}
+    return {"ganancia_max": resumen(dif_max), f"ganancia_top{CORTE_PRODUCCION}": resumen(dif_corte)}
 
 
 def _clase_eval(datos: Almacen) -> dict[int, pd.Series]:
@@ -192,7 +243,7 @@ def comparar(al, modelos: list[str], semillas: list[int], rondas: int | None = N
             if not faltan:
                 print(f"[{nombre}] las {len(semillas)} semillas ya estaban (checkpoint)", flush=True)
                 continue
-            datos_mes = matrices(al, receta["modelo"], Path(tmp) / nombre)
+            datos_mes = matrices(al, receta["modelo"], Path(tmp) / nombre, receta.get("fe"))
             for m, clase in clase_eval.items():  # el orden de las filas tiene que ser el de la clase
                 if not datos_mes[m][config.CLASE].reset_index(drop=True).equals(clase):
                     raise ValueError(f"{nombre} {m}: las filas no están en el orden de la clase")
@@ -214,6 +265,11 @@ def imprimir(resumen: dict) -> None:
             print(f"{nombre} {m}: ganancia ensamble {e['ganancia_max'] / 1e6:.1f} M en {e['envios_optimos']} envíos, "
                   f"AUC {e['auc']:.4f}; semillas {x['semillas_ganancia_max_media'] / 1e6:.1f} ± "
                   f"{x['semillas_ganancia_max_desvio'] / 1e6:.1f} M", flush=True)
+    for nombre, por_mes in resumen.get("contra_base", {}).items():
+        for m, r in por_mes.items():
+            for metrica, d in r.items():
+                print(f"{nombre} − base {m} {metrica}: {d['media'] / 1e6:+.1f} M, IC 90 % "
+                      f"[{d['ic90'][0] / 1e6:+.1f}; {d['ic90'][1] / 1e6:+.1f}], gana en {d['prob_gana']:.0%}", flush=True)
 
 
 def _por_mes_desigual(p: dict[int, np.ndarray]) -> pd.DataFrame:
@@ -224,7 +280,8 @@ def _por_mes_desigual(p: dict[int, np.ndarray]) -> pd.DataFrame:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--modelos", nargs="+", default=["base", "br"], choices=["base", "br"])
+    recetas = sorted(json.loads(RECETAS.read_text())["recetas"])
+    p.add_argument("--modelos", nargs="+", default=recetas, choices=recetas)
     p.add_argument("--semillas", nargs="+", type=int, default=config.SEMILLAS_BASE)
     p.add_argument("--rondas", type=int, help="solo para pruebas: pisa las rondas de la receta")
     p.add_argument("--ver", action="store_true", help="solo imprime el resumen ya guardado (no entrena)")

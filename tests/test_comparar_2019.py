@@ -1,4 +1,4 @@
-"""Etapa comparar_2019 (T6): base contra Bayesian Ridge, 9 semillas, 201903–08 → 201909 y 201910."""
+"""Etapa comparar_2019 (T6, T7): candidatos contra el base, 9 semillas, 201903–08 → 201909 y 201910."""
 import json
 
 import pandas as pd
@@ -18,6 +18,14 @@ def test_recetas_son_las_de_los_ensambles():
         assert sorted(m["seed"] for m in ensamble["modelos"]) == sorted(config.SEMILLAS_BASE)
 
 
+def test_drift_es_el_base_con_otro_fe():
+    """Experimento A (T7): un solo eje cambia respecto del base, el FE."""
+    recetas = json.loads(c.RECETAS.read_text())["recetas"]
+    base, drift = recetas["base"], recetas["drift"]
+    assert drift["fe"] == "equipo-v2-drift" and "fe" not in base
+    assert {k: v for k, v in drift.items() if k != "fe"} == base
+
+
 def test_solo_meses_de_2019():
     assert c.MESES_AJUSTE == list(range(201903, 201909))
     assert (c.MES_SELECCION, c.MES_TEST) == (201909, 201910)
@@ -25,15 +33,19 @@ def test_solo_meses_de_2019():
 
 def test_compara_y_reanuda(mundo_br, monkeypatch):
     semillas = config.SEMILLAS_BASE[:2]
-    resumen = c.comparar(mundo_br.al, ["base", "br"], semillas, rondas=3)
-    for nombre in ("base", "br"):
+    modelos = ["base", "br", "drift"]
+    resumen = c.comparar(mundo_br.al, modelos, semillas, rondas=3)
+    for nombre in modelos:
         for mes in ("201909", "201910"):
             r = resumen["modelos"][nombre][mes]
             assert set(r["por_semilla"]) == {str(s) for s in semillas}
             assert 0 <= r["ensamble"]["auc"] <= 1 and len(r["ensamble"]["curva"]) == len(c.GRILLA)
     curvas = pd.read_csv(mundo_br.raiz / "datos" / "fabrica" / "comparar_2019" / "curvas.csv")
-    assert set(curvas["modelo"]) == {"base", "br"} and set(curvas["foto_mes"]) == {201909, 201910}
+    assert set(curvas["modelo"]) == set(modelos) and set(curvas["foto_mes"]) == {201909, 201910}
+    for nombre in ("br", "drift"):  # bootstrap pareado contra el base
+        d = resumen["contra_base"][nombre]["201910"]["ganancia_max"]
+        assert d["ic90"][0] <= d["media"] <= d["ic90"][1] and 0 <= d["prob_gana"] <= 1
 
     # Idempotente: con todos los checkpoints no entrena de nuevo y da el mismo resumen.
     monkeypatch.setattr(c, "entrenar_y_predecir", lambda *a, **k: (_ for _ in ()).throw(AssertionError("reentrenó")))
-    assert c.comparar(mundo_br.al, ["base", "br"], semillas, rondas=3) == resumen
+    assert c.comparar(mundo_br.al, modelos, semillas, rondas=3) == resumen

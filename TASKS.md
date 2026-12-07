@@ -20,7 +20,8 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T3 | Capacidad de cómputo: ¿alcanza un Cloud Run Job de 8 vCPU? | mediciones de T2 | hecha (2026-12-05, ADR 0020 y 0021) |
 | T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | hecha (T4a 2026-12-05, ADR 0018; T4b 2026-12-06) |
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente (después de T6) |
-| T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | hecha (2026-12-07, ADR 0025) salvo `make imagen`: BR empata con el base; `base_9s` campeona, cortes fijados |
+| T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | hecha (2026-12-07, ADR 0025): BR empata con el base; `base_9s` campeona, cortes fijados; desplegado en la nube |
+| T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A armado y probado en local; falta correrlo en Cloud Batch (con OK) |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
 
@@ -354,6 +355,26 @@ ADR 0023 (aprobado el 2026-12-06). Pedro subió `experimentos/bayesian_ridge/` (
 - El peor mes subió de 9:42 a 10:15 por variabilidad de Cloud Run (`features` 284 s contra ~245; el código de features no cambió). 202009 queda estimado en ~11–12 min: **justo en el margen de 12**. Si el ensayo previo a la clase se pasa, se saca `br_9s` (ADR 0025, punto 4).
 - Ganancia real, 201911–202004 (solo informativa: 2020 no decide nada, Q5): `base_9s` 1.324,4 M, `br_9s` 1.321,1 M, `base_9s_prop` 1.303,1 M. `base_9s_prop` pierde sobre todo en 202002 (13,3 contra 27,0 M), el mes de óptimo en 1.265 envíos: mandar más envíos ahí cuesta más.
 - El reporte ya no muestra PENDIENTE. Alertas: las mismas de antes (202006 rojo por calidad de datos; 202002 pérdida por corte).
+
+## T7. Ideas de la estrategia ganadora de la primera competencia
+
+**Origen.** El repo de Emmanuel Valdez (`github.com/emavaldez/primeracompetencia`, commit `ec1fa75`), clonado al lado de este para leerlo (no se ejecutó). Su modelo tiene cinco piezas:
+- un LightGBM multiclase con los últimos 3 meses, las BAJA+1 a medio peso y el 20 % de los CONTINUA;
+- tratamientos de drift: percentil por mes para los montos que derivan y fecha de cierre menos la moda del mes;
+- un especialista de deudores (`internet >= 1`) con selección por canaritos;
+- una segunda etapa que reordena la franja alrededor del corte;
+- un ensamble de 25 semillas.
+
+Se prueban de a una pieza, contra el base, con `fabrica/comparar_2019.py` (ceteris paribus, solo 2019, Q5).
+
+### Experimento A: FE con tratamiento de drift (`equipo-v2-drift`)
+- **Qué cambia:** solo el FE (`comun/features_drift.py`). Params, rondas, semillas, meses y columnas son los del base (receta `drift` en `referencia/recetas_2019.json`, verificada por `tests/test_comparar_2019.py`).
+  1. 27 montos que derivan con la inflación pasan a percentil dentro del mes, con signo, antes de lags, deltas y `hist_*`. Se eligieron con una regla y solo con 201901–08 del crudo: mediana y p75 de los positivos +10 % o más entre 201901–03 y 201906–08, y al menos 1.000 valores distintos en 201908.
+  2. `Visa_fultimo_cierre` y `Master_fultimo_cierre` pasan a valor menos la moda del mes. Reemplaza la corrección del base que anula los valores <= 0 de 201904 y 201907: en esos meses la moda es -1 y 0, así que esa corrección borraba al grupo mayoritario.
+- **Probado en local con 2019 real:** mismas 1.514 columnas que el base; cambian 285 (las 29 tratadas, sus derivadas y las de negocio). Preparar la historia tarda ~74 s y las features de un mes lo mismo que el base (~71 s).
+- **Salida nueva de la etapa:** `contra_base` en `resumen.json` (bootstrap pareado contra el base) de la ganancia máxima y de la ganancia en top 4.500. Reproduce el resultado de T6 para BR: 201910 +0,7 M [−6,0; +7,3]. En top 4.500, BR pierde en 201909: −12,9 M [−22,0; −4,4].
+- **Pendiente:** correrlo en Cloud Batch (`make imagen` + `make entrenar ETAPA=comparar_2019 MAQUINA=e2-highmem-16`, con OK). Base y BR no se reentrenan: ya tienen sus checkpoints.
+- **Si gana:** un ADR para sumarlo como estrategia (FE nuevo en producción). Ahí hace falta medir el costo por mes: el percentil se calcula solo con el mes nuevo.
 
 ## Pendientes sueltos (no son tareas grandes)
 

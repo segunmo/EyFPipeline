@@ -1,5 +1,5 @@
 {
- "origen": "experimentos/{base,bayesian_ridge}/ensamble.json (params del ensamble final, sin la semilla; la comparación las entrena con 201903–201908). tests/test_comparar_2019.py verifica que coincidan.",
+ "origen": "experimentos/{base,bayesian_ridge}/ensamble.json (params del ensamble final, sin la semilla; la comparación las entrena con 201903–201908). tests/test_comparar_2019.py verifica que coincidan. La receta drift (experimento A de T7) es la de base con otro FE: tests/test_comparar_2019.py verifica que params y rondas sean iguales.",
  "recetas": {
   "base": {
    "modelo": "base_lgbm@v1",
@@ -48,6 +48,33 @@
     "verbose": -1,
     "feature_fraction_bynode": 0.2,
     "min_sum_hessian_in_leaf": 5.697572900235968,
+    "is_unbalance": false,
+    "max_bin": 31,
+    "feature_pre_filter": false
+   }
+  },
+  "drift": {
+   "modelo": "base_lgbm@v1",
+   "fe": "equipo-v2-drift",
+   "estudio": "base_v1_0_prueba4",
+   "trial": 7,
+   "rondas": 1067,
+   "params": {
+    "objective": "binary",
+    "metric": "custom",
+    "boosting_type": "gbdt",
+    "first_metric_only": true,
+    "boost_from_average": true,
+    "num_leaves": 116,
+    "learning_rate": 0.01,
+    "min_data_in_leaf": 0,
+    "feature_fraction": 0.3534951301240978,
+    "bagging_fraction": 0.5300037012859093,
+    "bagging_freq": 1,
+    "min_gain_to_split": 0.4218934242211149,
+    "verbose": -1,
+    "feature_fraction_bynode": 0.2,
+    "min_sum_hessian_in_leaf": 12.762622693305046,
     "is_unbalance": false,
     "max_bin": 31,
     "feature_pre_filter": false
