@@ -1,6 +1,7 @@
 """Etapa comparar_2019 (T6, T7): candidatos contra el base, 9 semillas, 201903–08 → 201909 y 201910."""
 import json
 
+import numpy as np
 import pandas as pd
 
 from comun import config
@@ -26,6 +27,27 @@ def test_drift_es_el_base_con_otro_fe():
     assert {k: v for k, v in drift.items() if k != "fe"} == base
 
 
+def test_multiclase_es_el_base_con_otra_forma_de_entrenar():
+    """Pieza B (T7): un solo eje cambia respecto del base, cómo se entrena."""
+    recetas = json.loads(c.RECETAS.read_text())["recetas"]
+    base, multi = recetas["base"], recetas["multiclase"]
+    assert multi["entrenamiento"] == {"objetivo": "multiclase", "peso_baja1": 0.5, "continua_conservada": 0.2}
+    assert {k: v for k, v in multi.items() if k != "entrenamiento"} == base
+
+
+def test_multiclase_submuestrea_continua_y_pesa_baja1():
+    clase = pd.Series(["CONTINUA"] * 10_000 + ["BAJA_1"] * 50 + ["BAJA_2"] * 60)
+    ent = {"objetivo": "multiclase", "peso_baja1": 0.5, "continua_conservada": 0.2}
+    keep, y, w = c.multiclase(clase, ent, config.SEMILLAS_BASE[0])
+    assert keep[clase != "CONTINUA"].all()                      # las bajas quedan todas
+    assert 0.18 < keep[clase == "CONTINUA"].mean() < 0.22       # ~20 % de los CONTINUA
+    assert (np.bincount(y) == [keep[:10_000].sum(), 50, 60]).all()
+    assert set(w[y == 1]) == {0.5} and set(w[y != 1]) == {1.0}
+    # Determinista por semilla, y otra semilla ve otros CONTINUA.
+    assert (c.multiclase(clase, ent, config.SEMILLAS_BASE[0])[0] == keep).all()
+    assert not (c.multiclase(clase, ent, config.SEMILLAS_BASE[1])[0] == keep).all()
+
+
 def test_solo_meses_de_2019():
     assert c.MESES_AJUSTE == list(range(201903, 201909))
     assert (c.MES_SELECCION, c.MES_TEST) == (201909, 201910)
@@ -33,7 +55,7 @@ def test_solo_meses_de_2019():
 
 def test_compara_y_reanuda(mundo_br, monkeypatch):
     semillas = config.SEMILLAS_BASE[:2]
-    modelos = ["base", "br", "drift"]
+    modelos = ["base", "br", "drift", "multiclase"]
     resumen = c.comparar(mundo_br.al, modelos, semillas, rondas=3)
     for nombre in modelos:
         for mes in ("201909", "201910"):
@@ -42,7 +64,7 @@ def test_compara_y_reanuda(mundo_br, monkeypatch):
             assert 0 <= r["ensamble"]["auc"] <= 1 and len(r["ensamble"]["curva"]) == len(c.GRILLA)
     curvas = pd.read_csv(mundo_br.raiz / "datos" / "fabrica" / "comparar_2019" / "curvas.csv")
     assert set(curvas["modelo"]) == set(modelos) and set(curvas["foto_mes"]) == {201909, 201910}
-    for nombre in ("br", "drift"):  # bootstrap pareado contra el base
+    for nombre in ("br", "drift", "multiclase"):  # bootstrap pareado contra el base
         d = resumen["contra_base"][nombre]["201910"]["ganancia_max"]
         assert d["ic90"][0] <= d["media"] <= d["ic90"][1] and 0 <= d["prob_gana"] <= 1
 

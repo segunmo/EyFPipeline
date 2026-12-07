@@ -21,7 +21,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | hecha (T4a 2026-12-05, ADR 0018; T4b 2026-12-06) |
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente (después de T6) |
 | T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | hecha (2026-12-07, ADR 0025): BR empata con el base; `base_9s` campeona, cortes fijados; desplegado en la nube |
-| T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A corrido en Cloud Batch, no cumple el criterio (gana 201910, pierde 201909); sigue la pieza B |
+| T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A no se adopta (gana 201910, pierde 201909); B armada, falta correrla en Cloud Batch (con OK) |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
 
@@ -385,8 +385,13 @@ Se prueban de a una pieza, contra el base, con `fabrica/comparar_2019.py` (ceter
 - **Lectura:** gana en 201910 con un intervalo que no cruza el 0, pero en 201909 pierde (en top 4.500 gana solo en el 5 % de los remuestreos). Sumando los dos meses queda en +2,4 M (máx.) y +3,0 M (top 4.500): ruido. **No cumple el criterio fijado antes de correrlo** ("gana en 201910 y no pierde en 201909"), así que no se propone ADR. Además, en producción sería un segundo FE completo por mes (~+3 min), y el peor mes ya está en 10:15.
 - **Queda:** el código (`comun/features_drift.py`, la receta `drift`) y este resultado, por si una pieza posterior lo vuelve a necesitar.
 
-### Siguiente: pieza B (multiclase, BAJA+1 a medio peso, undersampling de CONTINUA)
-Pendiente de armar, con el mismo esquema: receta nueva en `comparar_2019`, FE del base, bootstrap contra el base y el mismo criterio.
+### Pieza B: multiclase, BAJA_1 a medio peso, 20 % de los CONTINUA (receta `multiclase`)
+- **Qué cambia:** solo cómo se entrena (`entrenamiento` en la receta, `multiclase()` en `fabrica/comparar_2019.py`). FE, params, rondas (1.067), semillas y meses (201903–08) son los del base; `tests/test_comparar_2019.py` verifica que el resto de la receta sea igual.
+  1. Tres clases (CONTINUA, BAJA_1, BAJA_2) en vez de BAJA_1 ∪ BAJA_2 contra CONTINUA. El puntaje es P(BAJA_1) + P(BAJA_2), como en el repo de Emmanuel.
+  2. Las BAJA_1 pesan 0,5.
+  3. Quedan todas las bajas y el 20 % de los CONTINUA, elegidos con la semilla del modelo. El puntaje se corrige por ese submuestreo (`q·p / (q·p + 1 − p)`, monótona) para que el ensamble promedie probabilidades en la escala del base.
+- **Lo que NO se toma de Emmanuel** (son otros ejes): sus hiperparámetros (31 hojas, 500 rondas, lr 0,027) y los 3 meses de entrenamiento. Los params del base se eligieron para el binario con todas las filas: si B empata, puede ser por eso, y el paso siguiente sería una búsqueda de hiperparámetros para la multiclase.
+- **Estado:** armada y probada con el mundo sintético. Falta correrla en Cloud Batch (con OK), con el mismo criterio que A.
 
 ## Pendientes sueltos (no son tareas grandes)
 

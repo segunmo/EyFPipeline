@@ -5,6 +5,10 @@ Modelos (referencia/recetas_2019.json):
 - `br`: Bayesian Ridge de Pedro (FE bayesian-ridge-v4, ADR 0023). Comparado en T6.
 - `drift`: experimento A de T7. El MISMO modelo que `base` (params, rondas, semillas, meses) con
   el FE equipo-v2-drift (comun/features_drift.py): un solo eje cambia, el tratamiento del drift.
+  No se adoptó (gana 201910, pierde 201909).
+- `multiclase`: pieza B de T7. El MISMO modelo que `base` (FE, params, rondas, semillas, meses)
+  entrenado de otra forma (`entrenamiento` en la receta, ver `multiclase()`): tres clases, las
+  BAJA_1 a medio peso y el 20 % de los CONTINUA.
 
 Pregunta: ¿cuál de los dos modelos de Pedro va de campeona, y con qué corte de envíos (Q3)?
 Pedro los comparó con UNA semilla. Acá cada uno se entrena con su receta (params y rondas de su
@@ -21,7 +25,7 @@ comun/features_drift.py), sobre la historia sembrada de 2019 (historia/reparado 
 del almacén de datos). La receta dice el FE en `fe`; si no lo dice, es el del manifiesto de
 `modelo`. `modelo` da además la lista de columnas esperada.
 
-Receta de entrenamiento, la de las notebooks de Pedro:
+Receta de entrenamiento, la de las notebooks de Pedro (salvo `multiclase`, que la cambia):
 - etiqueta 1 = BAJA_1 o BAJA_2 (clase_binaria2), 0 = CONTINUA;
 - pesos 1 / 1,00001 (BAJA_1) / 1,00002 (BAJA_2), como en sus notebooks (no cambian nada a efectos
   prácticos, pero así la receta es la suya);
@@ -37,7 +41,7 @@ Salidas en el almacén de datos, en fabrica/comparar_2019/:
   máxima de cada modelo contra el base (mismos clientes remuestreados para los dos), con su
   intervalo del 90 % y la proporción de remuestreos en que gana el modelo.
 
-Correr: python -m fabrica comparar_2019 [--modelos base br drift] [--semillas 1977 ...] [--rondas N]
+Correr: python -m fabrica comparar_2019 [--modelos base br drift multiclase] [--semillas 1977 ...] [--rondas N]
 Por defecto corre todas las recetas; las que ya tienen sus checkpoints no se reentrenan.
 (--rondas y --semillas son para pruebas: la comparación de verdad usa las de la receta y config).
 """
@@ -147,17 +151,61 @@ def matrices(al, modelo_ref: str, tmp: Path, fe_version: str | None = None) -> d
         con.close()
 
 
+def multiclase(clase: pd.Series, entrenamiento: dict, semilla: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Pieza B de T7 (la forma de entrenar de Emmanuel Valdez): (filas que quedan, etiqueta, peso).
+
+    - Multiclase: CONTINUA = 0, BAJA_1 = 1, BAJA_2 = 2. El modelo distingue a la BAJA_2 (la que
+      paga) de la BAJA_1 (se va el mes que viene: estimularla cuesta y no paga), en vez de
+      mezclarlas en una sola clase positiva.
+    - Las BAJA_1 pesan `peso_baja1` (0,5): cuentan, pero menos que la clase que paga.
+    - De los CONTINUA queda una fracción al azar (`continua_conservada`, 0,2); las bajas quedan
+      todas. Con la semilla del modelo: cada semilla del ensamble ve otros CONTINUA.
+    """
+    keep = (np.random.default_rng(semilla).random(len(clase)) < entrenamiento["continua_conservada"]) \
+        | (clase != "CONTINUA").to_numpy()
+    c = clase[keep]
+    y = c.map({"CONTINUA": 0, "BAJA_1": 1, "BAJA_2": 2}).to_numpy()
+    if np.isnan(y.astype(float)).any():
+        raise ValueError(f"clases inesperadas: {sorted(set(c) - {'CONTINUA', 'BAJA_1', 'BAJA_2'})}")
+    w = np.where(c == "BAJA_1", entrenamiento["peso_baja1"], 1.0)
+    return keep, y, w
+
+
 def entrenar_y_predecir(datos_mes: dict[int, pd.DataFrame], receta: dict, semilla: int,
                         rondas: int) -> dict[int, np.ndarray]:
-    """Un LightGBM con la receta de Pedro y 201903–201908; devuelve las probabilidades de 09 y 10."""
+    """Un LightGBM con la receta y 201903–201908; devuelve las probabilidades de 09 y 10.
+
+    Sin `entrenamiento` en la receta, es la de Pedro: binario BAJA_1 ∪ BAJA_2 contra CONTINUA, con
+    todas las filas. Con `entrenamiento.objetivo = multiclase` (pieza B de T7), ver `multiclase`;
+    el puntaje es P(BAJA_1) + P(BAJA_2), corregido por el submuestreo para que quede en la escala
+    de las probabilidades del base (es monótona: no cambia el orden de un modelo, sí el promedio
+    del ensamble, que así promedia probabilidades comparables).
+    """
     train = pd.concat([datos_mes[m] for m in MESES_AJUSTE])
     clase = train.pop(config.CLASE)
-    y = clase.isin(config.POSITIVOS_MODELO).astype(int).to_numpy()
-    w = clase.map(PESOS).fillna(1.0).to_numpy()
     params = receta["params"] | {"seed": semilla, "deterministic": True, "force_row_wise": True}
+    ent = receta.get("entrenamiento")
+    if ent is None:
+        y = clase.isin(config.POSITIVOS_MODELO).astype(int).to_numpy()
+        w = clase.map(PESOS).fillna(1.0).to_numpy()
+    elif ent["objetivo"] == "multiclase":
+        keep, y, w = multiclase(clase, ent, semilla)
+        train = train[keep]
+        params |= {"objective": "multiclass", "num_class": 3}
+    else:
+        raise ValueError(f"entrenamiento desconocido: {ent['objetivo']}")
     modelo = lgb.train(params, lgb.Dataset(train, label=y, weight=w, params=params), num_boost_round=rondas)
     del train
-    return {m: modelo.predict(datos_mes[m].drop(columns=[config.CLASE])) for m in (MES_SELECCION, MES_TEST)}
+    salida = {}
+    for m in (MES_SELECCION, MES_TEST):
+        p = modelo.predict(datos_mes[m].drop(columns=[config.CLASE]))
+        if ent is not None:
+            # Con una fracción q de los CONTINUA, las odds de baja quedan multiplicadas por 1/q:
+            # odds reales = q · odds de la muestra  →  p = q·p̂ / (q·p̂ + 1 − p̂).
+            p, q = p[:, 1:].sum(axis=1), ent["continua_conservada"]
+            p = q * p / (q * p + 1 - p)
+        salida[m] = p
+    return salida
 
 
 def _metricas(clase: pd.Series, p: np.ndarray) -> dict:
