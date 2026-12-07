@@ -21,7 +21,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | hecha (T4a 2026-12-05, ADR 0018; T4b 2026-12-06) |
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente (después de T6) |
 | T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | hecha (2026-12-07, ADR 0025): BR empata con el base; `base_9s` campeona, cortes fijados; desplegado en la nube |
-| T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A armado y probado en local; falta correrlo en Cloud Batch (con OK) |
+| T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A corrido en Cloud Batch, no cumple el criterio (gana 201910, pierde 201909); sigue la pieza B |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
 
@@ -373,8 +373,20 @@ Se prueban de a una pieza, contra el base, con `fabrica/comparar_2019.py` (ceter
   2. `Visa_fultimo_cierre` y `Master_fultimo_cierre` pasan a valor menos la moda del mes. Reemplaza la corrección del base que anula los valores <= 0 de 201904 y 201907: en esos meses la moda es -1 y 0, así que esa corrección borraba al grupo mayoritario.
 - **Probado en local con 2019 real:** mismas 1.514 columnas que el base; cambian 285 (las 29 tratadas, sus derivadas y las de negocio). Preparar la historia tarda ~74 s y las features de un mes lo mismo que el base (~71 s).
 - **Salida nueva de la etapa:** `contra_base` en `resumen.json` (bootstrap pareado contra el base) de la ganancia máxima y de la ganancia en top 4.500. Reproduce el resultado de T6 para BR: 201910 +0,7 M [−6,0; +7,3]. En top 4.500, BR pierde en 201909: −12,9 M [−22,0; −4,4].
-- **Pendiente:** correrlo en Cloud Batch (`make imagen` + `make entrenar ETAPA=comparar_2019 MAQUINA=e2-highmem-16`, con OK). Base y BR no se reentrenan: ya tienen sus checkpoints.
-- **Si gana:** un ADR para sumarlo como estrategia (FE nuevo en producción). Ahí hace falta medir el costo por mes: el percentil se calcula solo con el mes nuevo.
+- **Corrido en Cloud Batch** (2026-12-07, job `entrenar-20261207-143337`, e2-highmem-16 spot, ~1,5 h; base y BR salieron de sus checkpoints).
+
+  | | 201909 | 201910 |
+  |---|---|---|
+  | base: ganancia máx. ensamble (envíos, AUC) | 275,5 M (4.541, 0,9195) | 292,5 M (3.682, 0,9265) |
+  | drift: ganancia máx. ensamble (envíos, AUC) | 272,0 M (4.190, 0,9183) | 296,1 M (3.312, 0,9267) |
+  | drift − base, ganancia máx. (IC 90 %, P gana) | −2,0 M [−7,5; +2,8], 27 % | **+4,4 M [+0,1; +9,6], 96 %** |
+  | drift − base, top 4.500 (IC 90 %, P gana) | −5,7 M [−12,1; +1,1], 5 % | **+8,7 M [+1,1; +15,4], 97 %** |
+
+- **Lectura:** gana en 201910 con un intervalo que no cruza el 0, pero en 201909 pierde (en top 4.500 gana solo en el 5 % de los remuestreos). Sumando los dos meses queda en +2,4 M (máx.) y +3,0 M (top 4.500): ruido. **No cumple el criterio fijado antes de correrlo** ("gana en 201910 y no pierde en 201909"), así que no se propone ADR. Además, en producción sería un segundo FE completo por mes (~+3 min), y el peor mes ya está en 10:15.
+- **Queda:** el código (`comun/features_drift.py`, la receta `drift`) y este resultado, por si una pieza posterior lo vuelve a necesitar.
+
+### Siguiente: pieza B (multiclase, BAJA+1 a medio peso, undersampling de CONTINUA)
+Pendiente de armar, con el mismo esquema: receta nueva en `comparar_2019`, FE del base, bootstrap contra el base y el mismo criterio.
 
 ## Pendientes sueltos (no son tareas grandes)
 
