@@ -21,7 +21,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | hecha (T4a 2026-12-05, ADR 0018; T4b 2026-12-06) |
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente (después de T6) |
 | T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | hecha (2026-12-07, ADR 0025): BR empata con el base; `base_9s` campeona, cortes fijados; desplegado en la nube |
-| T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A no se adopta (gana 201910, pierde 201909); B armada, falta correrla en Cloud Batch (con OK) |
+| T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A no se adopta (gana 201910, pierde 201909); B corrida: gana 201910 en top 4.500 (+12,1 M, IC [+4,4; +19,8]); decisión pendiente |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
 
@@ -391,7 +391,18 @@ Se prueban de a una pieza, contra el base, con `fabrica/comparar_2019.py` (ceter
   2. Las BAJA_1 pesan 0,5.
   3. Quedan todas las bajas y el 20 % de los CONTINUA, elegidos con la semilla del modelo. El puntaje se corrige por ese submuestreo (`q·p / (q·p + 1 − p)`, monótona) para que el ensamble promedie probabilidades en la escala del base.
 - **Lo que NO se toma de Emmanuel** (son otros ejes): sus hiperparámetros (31 hojas, 500 rondas, lr 0,027) y los 3 meses de entrenamiento. Los params del base se eligieron para el binario con todas las filas: si B empata, puede ser por eso, y el paso siguiente sería una búsqueda de hiperparámetros para la multiclase.
-- **Estado:** armada y probada con el mundo sintético. Falta correrla en Cloud Batch (con OK), con el mismo criterio que A.
+- **Corrida en Cloud Batch** (2026-12-07, job `entrenar-20261207-163526`, e2-highmem-16 spot, ~2 h 15 con dos reinicios del spot que retomaron desde los checkpoints; ~5 min por semilla).
+
+  | | 201909 | 201910 |
+  |---|---|---|
+  | base: ganancia máx. ensamble (envíos, AUC) | 275,5 M (4.541, 0,9195) | 292,5 M (3.682, 0,9265) |
+  | multiclase: ganancia máx. ensamble (envíos, AUC) | 274,2 M (4.629, 0,9199) | 297,0 M (5.080, 0,9255) |
+  | multiclase: media de las semillas | 269,7 ± 2,4 M (base 270,3 ± 2,7) | 297,3 ± 3,9 M (base 290,7 ± 1,7) |
+  | multiclase − base, ganancia máx. (IC 90 %, P gana) | −1,6 M [−6,8; +3,8], 30 % | +5,2 M [−1,0; +11,7], 92 % |
+  | multiclase − base, top 4.500 (IC 90 %, P gana) | −4,6 M [−12,1; +3,3], 14 % | **+12,1 M [+4,4; +19,8], 100 %** |
+
+- **Lectura:** es el mejor candidato hasta ahora. En el corte de producción (top 4.500) gana en 201910 con un intervalo lejos del 0. En ganancia máxima el intervalo roza el 0. En 201909 no pierde de forma significativa (los dos intervalos cruzan el 0), y 201909 es el mes con el que Optuna eligió los params del base binario, así que lo favorece. Cumple el criterio en top 4.500 y queda en el borde en ganancia máxima. **Decisión del alumno pendiente:** si va un ADR para sumarla a producción.
+
 
 ## Pendientes sueltos (no son tareas grandes)
 
