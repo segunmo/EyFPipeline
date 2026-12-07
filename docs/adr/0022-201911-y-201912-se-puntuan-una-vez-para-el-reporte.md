@@ -29,3 +29,5 @@ Al cargar 202001 ya se conoce la clase de 201911, y con 202002, la de 201912. Lo
 - Con 202001–06 cargados hay seis meses medidos (201911–202004), y con 202009, nueve (201911–202007).
 - Es un paso manual más. Si se olvida, nada falla: el reporte muestra dos meses menos.
 - En la nube se corre con `make retroactivo-nube`, que calcula en la laptop y escribe en el bucket. Por el ADR 0021, esos scores pueden diferir apenas de los que daría el job.
+
+**Nota (2026-12-06):** el ADR 0024 cambia la última consecuencia: `make retroactivo-nube` ya no calcula en la laptop, sino en el job de Cloud Run.

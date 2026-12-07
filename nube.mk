@@ -59,8 +59,8 @@ publicar-base-nube: ## los 9 LightGBM de experimentos/base/ al catálogo del buc
 publicar-br-nube:   ## los 9 LightGBM + el imputador de experimentos/bayesian_ridge/ al bucket de modelos
 	$(NUBE) $(PY) -m fabrica.publicar_base --modelo br
 
-retroactivo-nube:   ## puntúa 201911 y 201912 para el reporte (calcula acá, escribe en el bucket; ADR 0022)
-	$(NUBE) $(PY) -m pipeline.operar retroactivo
+retroactivo-nube:   ## puntúa 201911 y 201912 para el reporte, en el job de Cloud Run (ADR 0022, 0024)
+	gcloud run jobs execute $(call out,job) --region $(call out,region) --args=pipeline.operar,retroactivo --wait
 
 subir:              ## make subir MES=202007 [ARCHIVO=ruta.csv]: dispara el pipeline
 	gcloud storage cp $(or $(ARCHIVO),work/simulacion/input/$(MES).csv) gs://$(call out,bucket_entrada)/input/$(MES).csv

@@ -37,7 +37,7 @@ Crean, cambian o borran cosas en el proyecto:
 | `make levantar` | bootstrap, registry, imagen, el resto de la infra, la siembra de 2019 y los modelos (base y Bayesian Ridge) |
 | `make imagen` | construye la imagen con Cloud Build y hace que el job la use. Va **después de cada cambio de código**: Cloud Run fija la imagen al desplegar |
 | `make subir MES=202007 [ARCHIVO=ruta.csv]` | sube el mes y **dispara el pipeline** |
-| `make retroactivo-nube` | puntúa 201911 y 201912 para que el reporte los mida (ADR 0022). Una vez, antes de cargar 202001 y después de cada `reset-nube` |
+| `make retroactivo-nube` | puntúa 201911 y 201912 para que el reporte los mida (ADR 0022), en el job de Cloud Run (ADR 0024; necesita `make imagen` al día). Una vez, antes de cargar 202001 y después de cada `reset-nube` |
 | `make simular-nube` | sube 202001 → 202006 de a uno, espera el `ok` de cada uno y frena en el primero que no termina bien |
 | `make reprocesar-nube MES=202003` | libera el ledger y relanza el job (sin volver a subir el archivo) |
 | `make publicar-br-nube` | publica `br_lgbm@v1` (los 9 LightGBM y el imputador de `experimentos/bayesian_ridge/`, ADR 0023) en el bucket de modelos. Una sola vez; `make levantar` ya lo hace |
