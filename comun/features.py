@@ -270,7 +270,7 @@ def _sql_features(fuente, cols, numeric, necesarios, meses, corregir=True, marca
     por cada predictor numérico en ese orden, sus 8 transformaciones. La ventana `hist` va de la
     primera fila del cliente hasta la actual: nunca ve meses futuros.
 
-    Para el FE Bayesian Ridge (ADR 0022), que usa esta misma lógica sobre la historia imputada:
+    Para el FE Bayesian Ridge (ADR 0023), que usa esta misma lógica sobre la historia imputada:
     `corregir=False` porque esa historia ya viene corregida (corregir dos veces daría vuelta dos
     veces el signo de mactivos_margen) y `marcas=True` agrega al final una marca de faltante por
     cada columna derivada (flag_derived_and_keep_all del original).

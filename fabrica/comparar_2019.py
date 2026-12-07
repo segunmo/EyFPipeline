@@ -1,4 +1,4 @@
-"""Etapa `comparar_2019`: base contra Bayesian Ridge, en igualdad de condiciones (T6, ADR 0022).
+"""Etapa `comparar_2019`: base contra Bayesian Ridge, en igualdad de condiciones (T6, ADR 0023).
 
 Pregunta: ¿cuál de los dos modelos de Pedro va de campeona, y con qué corte de envíos (Q3)?
 Pedro los comparó con UNA semilla. Acá cada uno se entrena con su receta (params y rondas de su

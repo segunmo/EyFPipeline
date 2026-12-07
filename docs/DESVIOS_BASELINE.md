@@ -31,6 +31,6 @@ Desde el 2026-12-05 producción usa el baseline nuevo de Pedro: FE `equipo-v2`, 
 | D12 | Semillas | 6 semillas finales del equipo (D7, D8) | 9: 1977, 1978, 2000, 2001, 2003, 2007, 2004, 2005, 2026 (`config.SEMILLAS_BASE`) | El ensamble es el promedio simple de las 9 predicciones (peso 1/9) | pendiente |
 | D13 | Determinismo del entrenamiento | regla del repo: `deterministic=True` + `force_row_wise=True` | los 9 modelos se entrenaron sin esos parámetros | No se puede reentrenar y obtener los mismos archivos. La predicción con los modelos ya entrenados sí es determinista. El alumno decidió usarlos tal cual (Q2); se revisa si se reentrenan | pendiente |
 
-## Bayesian Ridge (retadora de producción, ADR 0022)
+## Bayesian Ridge (retadora de producción, ADR 0023)
 
 El modelo de `experimentos/bayesian_ridge/` tiene los mismos desvíos que el base: D5 (`numero_de_cliente` y `foto_mes` son features), D11 (ensamble entrenado con 201903–201910), D12 (9 semillas) y D13 (sin `deterministic`). Su FE agrega, además, un imputador ajustado con 201903–201908; los modelos se entrenaron con 201903–201910 imputados por ese mismo imputador. Es coherente mientras producción use siempre el mismo `imputador.joblib`, que se verifica por sha256. No es un desvío de las notas de la cátedra, sino el experimento mismo, así que no lleva número.

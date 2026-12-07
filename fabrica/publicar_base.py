@@ -1,6 +1,6 @@
 """Publica en el catálogo los modelos que Pedro dejó en experimentos/ (no entrena nada).
 
-Dos modelos (ADR 0019 y 0022), cada uno con su FE:
+Dos modelos (ADR 0019 y 0023), cada uno con su FE:
 - `base` → `base_lgbm@<version>`: los 9 LightGBM de experimentos/base/ (trial 7, FE equipo-v2).
 - `br`   → `br_lgbm@<version>`: los 9 LightGBM de experimentos/bayesian_ridge/ (trial 27, FE
   bayesian-ridge-v4) y su imputador.joblib, que el FE necesita en producción.

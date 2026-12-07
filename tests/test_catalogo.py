@@ -94,7 +94,7 @@ def test_publicar_base_rechaza_un_modelo_cambiado(almacenes_tmp, tmp_path):
 
 
 def test_fe_que_necesita_un_archivo_que_el_modelo_no_trae(almacenes_tmp, archivo, tmp_path):
-    """Un modelo de Bayesian Ridge sin imputador no sirve: su FE no se puede calcular (ADR 0022)."""
+    """Un modelo de Bayesian Ridge sin imputador no sirve: su FE no se puede calcular (ADR 0023)."""
     publicar_modelo(almacenes_tmp.modelos, _manifiesto(archivo, fe_version="bayesian-ridge-v4"),
                     {archivo.name: archivo})
     with pytest.raises(ModeloInvalido, match="imputador.joblib"):

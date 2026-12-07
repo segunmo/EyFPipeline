@@ -7,7 +7,7 @@ Layout en el almacén de modelos:
 Por qué el manifiesto: producción no puede "darse cuenta" de que un modelo se entrenó con otras
 features o con meses prohibidos. El manifiesto lo dice, y cargar_modelo se niega a usarlo si:
 - algún archivo no tiene el sha256 publicado (alguien lo pisó o se corrompió),
-- su fe_version no es uno de los FE que producción sabe calcular (FES; ADR 0022),
+- su fe_version no es uno de los FE que producción sabe calcular (FES; ADR 0023),
 - algún mes de ajuste no es de 2019 (regla de la consigna).
 Las versiones no se pisan: un modelo nuevo es una versión nueva.
 """
@@ -21,7 +21,7 @@ from comun.huellas import huella_archivo
 from comun.meses import verificar_mes_historia
 
 
-# Los FE que producción sabe calcular (ADR 0022) → el archivo extra que necesitan del modelo
+# Los FE que producción sabe calcular (ADR 0023) → el archivo extra que necesitan del modelo
 # (None si no necesitan ninguno). Un modelo con otro fe_version no se carga.
 FES = {features.FE_VERSION: None, features_br.FE_VERSION: features_br.ARCHIVO_IMPUTADOR}
 

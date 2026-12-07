@@ -22,7 +22,7 @@ MANIFIESTO_BASELINE = RAIZ / "referencia" / "modelos_baseline_equipo_manifiesto.
 # El baseline de producción (ADR 0019): FE, 9 modelos y ensamble.json de Pedro, en git (Q6).
 BASE_EQUIPO = RAIZ / "experimentos" / "base"
 MANIFIESTO_BASE = RAIZ / "referencia" / "modelos_base_manifiesto.csv"
-# Bayesian Ridge de Pedro (ADR 0022): 9 LightGBM (trial 27) + el imputador que usa su FE.
+# Bayesian Ridge de Pedro (ADR 0023): 9 LightGBM (trial 27) + el imputador que usa su FE.
 BR_EQUIPO = RAIZ / "experimentos" / "bayesian_ridge"
 MANIFIESTO_BR = RAIZ / "referencia" / "modelos_br_manifiesto.csv"
 # Tipos de columna que vio el FE del equipo: la siembra los fija en vez de inferirlos.

@@ -40,7 +40,7 @@ def test_config_real():
     # PENDIENTE (Q3): corte provisorio, marcado para que el reporte lo muestre.
     assert c.estrategias["base_9s"].corte == {"tipo": "top_n", "n": 4500, "provisorio": True}
     assert c.estrategias["base_9s"].modelos == c.estrategias["base_1s"].modelos == ["base_lgbm@v1"]
-    assert c.estrategias["br_9s"].modelos == ["br_lgbm@v1"]  # ADR 0022: retadora, con su FE
+    assert c.estrategias["br_9s"].modelos == ["br_lgbm@v1"]  # ADR 0023: retadora, con su FE
     assert all(e.corte["provisorio"] for e in c.estrategias.values())
     assert c.tiempo == Tiempo(limite_s=900, margen_s=720, objetivo_uso_s=600)  # ADR 0018
 

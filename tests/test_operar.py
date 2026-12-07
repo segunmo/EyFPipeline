@@ -55,6 +55,27 @@ def test_reprocesar(entorno):
     assert ledger.meses_ok(mundo.al.datos) == [202001]
 
 
+def test_retroactivo_mide_201911_al_cargar_202001(entorno):
+    """ADR 0022: con los scores de 201911, el primer mes cargado ya muestra una ganancia real."""
+    import io
+
+    import pandas as pd
+    mundo = entorno
+    assert operar.main(["retroactivo"]) == 0
+    assert mundo.meses_en("scores/") == [201911, 201912]
+    assert not ledger.meses_ok(mundo.al.datos) and not mundo.al.salidas.listar("output/")
+    procesar_mes(202001, mundo.al, mundo.cfg, mundo.tmp)
+    maduras = pd.read_parquet(io.BytesIO(mundo.al.datos.leer_bytes("metricas/maduras.parquet")))
+    assert set(maduras["foto_mes"]) == {201911}
+    assert set(maduras["estrategia"]) == set(mundo.cfg.estrategias)
+
+
+def test_retroactivo_no_acepta_meses_de_entrenamiento(entorno):
+    from pipeline.produccion import puntuar_retroactivo
+    with pytest.raises(ValueError, match="entrenar"):
+        puntuar_retroactivo(201910, entorno.al, entorno.cfg, entorno.tmp)
+
+
 def test_simular_frena_si_un_mes_queda_en_curso(entorno, tmp_path, capsys):
     """I2: si 202001 quedó en_curso, simular no sigue con 202002 (que fallaría por secuencia)."""
     mundo = entorno

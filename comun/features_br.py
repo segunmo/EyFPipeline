@@ -1,4 +1,4 @@
-"""FE Bayesian Ridge v4 (ADR 0022), portado de experimentos/bayesian_ridge/fe_bayesian_ridge_v4.py.
+"""FE Bayesian Ridge v4 (ADR 0023), portado de experimentos/bayesian_ridge/fe_bayesian_ridge_v4.py.
 
 Por qué un port y no el script de Pedro: el script AJUSTA el imputador (unos 20 min) y arma el
 dataset de entrenamiento; producción solo tiene que aplicar el imputador ya ajustado
@@ -14,7 +14,7 @@ Qué hace, en dos partes:
      su StandardScaler y recortadas al min/max de train), y binarias, fechas y categóricas con
      los rellenos fijos del artefacto. Los valores observados no cambian.
    El imputador trabaja fila por fila con parámetros fijos: imputar un mes solo o con toda la
-   historia da lo mismo. Por eso se guarda cada mes imputado y no se recalcula (ADR 0022).
+   historia da lo mismo. Por eso se guarda cada mes imputado y no se recalcula (ADR 0023).
 2. `calcular_features_br`: sobre la historia imputada, la MISMA lógica SQL del FE base (negocio,
    macro, lags, deltas, hist_*), sin volver a corregir, más una marca de faltante por cada
    columna derivada. Resultado: las 3.026 columnas de experimentos/bayesian_ridge/ensamble.json,
@@ -41,7 +41,7 @@ def cargar_imputador(ruta) -> dict:
     """Carga el artefacto y verifica que sea uno que este port sabe aplicar.
 
     Ojo: es un pickle, y cargarlo ejecuta código. Producción solo lo carga desde el bucket de
-    modelos y después de verificar su sha256 contra el manifiesto (ADR 0022).
+    modelos y después de verificar su sha256 contra el manifiesto (ADR 0023).
     """
     art = joblib.load(ruta)
     if art.get('inicio_mora_policy') != 'median' or art.get('sin_observaciones_train'):

@@ -1,10 +1,13 @@
 """Comandos de operación del pipeline: `python -m pipeline.operar <comando>`.
 
   simular --desde 202001 --hasta 202006 [--origen work/simulacion/input]
-      Sube los CSV de a uno a input/ y procesa cada mes (en local, en este mismo proceso).
+      Sube los CSV de a uno a input/ y procesa cada mes (en local, en un proceso nuevo por mes).
   reset [--si]
       Vuelve los datos al estado de la siembra: borra todo lo de 2020 en adelante (historia,
       scores, métricas, ledger, corridas, salidas, input/). No toca 2019 ni los modelos.
+  retroactivo
+      Puntúa 201911 y 201912 con las estrategias de hoy, para que al cargar 202001 ya se mida la
+      ganancia de 201911 (ADR 0022). Se corre una vez, antes de simular y después de cada reset.
   reprocesar --mes M
       Libera el ledger del mes y lo vuelve a procesar. Es una decisión manual (ADR 0004).
   estado
@@ -22,6 +25,8 @@ import os
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
 import pandas as pd
@@ -29,10 +34,10 @@ import pandas as pd
 from comun import config
 from comun.almacen import Almacenes, almacenes_desde_entorno
 from comun.clase import clase_ternaria
-from comun.meses import sumar_meses, verificar_mes_produccion
+from comun.meses import MESES_DASHBOARD, sumar_meses, verificar_mes_produccion
 from pipeline import ledger
 from pipeline.config_produccion import leer_config
-from pipeline.produccion import procesar_mes
+from pipeline.produccion import procesar_mes, puntuar_retroactivo
 from pipeline.sembrar import SIMULADOS_DEFAULT
 
 PRIMER_MES_PRODUCCION = 202001
@@ -56,14 +61,25 @@ def esperar_ledger(datos, mes: int, intervalo: float = 10, limite: float = ESPER
         time.sleep(intervalo)
 
 
+def _en_proceso_nuevo(funcion, *args, **kwargs):
+    """Corre la función en un proceso limpio y devuelve su resultado (o levanta su error).
+
+    Cada mes arranca de cero, como el job de la nube. Con los 6 meses en un mismo proceso la
+    corrida se degradaba: `puntuar`, que hace siempre el mismo trabajo, pasó de 40 a 217 s.
+    """
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as proceso:
+        return proceso.submit(funcion, *args, **kwargs).result()
+
+
 def _procesar(al: Almacenes, mes: int, desde_evento: bool = True) -> str:
-    """Local: procesa acá mismo. Nube: el job ya lo disparó la subida; solo se espera el ledger."""
+    """Local: procesa en un proceso nuevo. Nube: el job ya lo disparó la subida; solo se espera el ledger."""
     if _es_nube(al):
         return esperar_ledger(al.datos, mes)
     with tempfile.TemporaryDirectory() as trabajo:
         # Local: la subida de recién hace las veces del evento, así que la espera cuenta (no al
         # reprocesar, que corre mucho después de la subida).
-        return procesar_mes(mes, al, leer_config(), Path(trabajo), desde_evento=desde_evento)["estado"]
+        return _en_proceso_nuevo(procesar_mes, mes, al, leer_config(), Path(trabajo),
+                                 desde_evento=desde_evento)["estado"]
 
 
 def simular(al: Almacenes, desde: int, hasta: int, origen: Path) -> int:
@@ -81,13 +97,22 @@ def simular(al: Almacenes, desde: int, hasta: int, origen: Path) -> int:
     return 0
 
 
+def retroactivo(al: Almacenes) -> int:
+    for mes in MESES_DASHBOARD:
+        inicio = time.monotonic()
+        with tempfile.TemporaryDirectory() as trabajo:
+            _en_proceso_nuevo(puntuar_retroactivo, mes, al, leer_config(), Path(trabajo))
+        print(f"[{mes}] puntuado (retroactivo) en {time.monotonic() - inicio:.0f}s", flush=True)
+    return 0
+
+
 def _mes_de(rel: str) -> int:
     return int(rel.split("foto_mes=")[1][:6])
 
 
 def reset(al: Almacenes) -> int:
     borrados = 0
-    # imputado: los meses de 2020 de la historia imputada (ADR 0022); los de 2019 se conservan.
+    # imputado: los meses de 2020 de la historia imputada (ADR 0023); los de 2019 se conservan.
     for tipo in ("crudo", "reparado", "clase", "imputado"):
         for rel in al.datos.listar(f"historia/{tipo}/"):
             if _mes_de(rel) >= PRIMER_MES_PRODUCCION:
@@ -149,6 +174,7 @@ def main(argv=None) -> int:
     s.add_argument("--origen", type=Path, default=SIMULADOS_DEFAULT)
     r = sub.add_parser("reset")
     r.add_argument("--si", action="store_true", help="no pedir confirmación")
+    sub.add_parser("retroactivo")
     rp = sub.add_parser("reprocesar")
     rp.add_argument("--mes", type=int, required=True)
     sub.add_parser("estado")
@@ -160,6 +186,8 @@ def main(argv=None) -> int:
         if not args.si and input(f"¿Borrar todo lo de 2020 en {al.datos.raiz}? [s/N] ").lower() != "s":
             return 1
         return reset(al)
+    if args.comando == "retroactivo":
+        return retroactivo(al)
     if args.comando == "reprocesar":
         return reprocesar(al, args.mes)
     return estado(al)

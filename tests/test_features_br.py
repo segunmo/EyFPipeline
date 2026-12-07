@@ -1,4 +1,4 @@
-"""FE Bayesian Ridge (ADR 0022): el port aplica el imputador de Pedro sin reajustarlo y da sus columnas."""
+"""FE Bayesian Ridge (ADR 0023): el port aplica el imputador de Pedro sin reajustarlo y da sus columnas."""
 import json
 
 import duckdb
@@ -78,7 +78,7 @@ def test_vencimiento_invalido_se_imputa(crudo, art):
 
 
 def test_imputar_un_mes_solo_es_lo_mismo(crudo, art):
-    """El imputador trabaja fila por fila: por eso producción guarda cada mes imputado (ADR 0022)."""
+    """El imputador trabaja fila por fila: por eso producción guarda cada mes imputado (ADR 0023)."""
     mes = 201907
     con_toda = imputar_mes(_con(crudo), "t", mes, art)
     solo = imputar_mes(_con(crudo[crudo[config.MES] == mes]), "t", mes, art)

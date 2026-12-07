@@ -1,4 +1,4 @@
-"""Producción con una estrategia de otro FE, Bayesian Ridge (ADR 0022)."""
+"""Producción con una estrategia de otro FE, Bayesian Ridge (ADR 0023)."""
 import json
 
 import duckdb
@@ -82,3 +82,11 @@ def test_estrategia_que_mezcla_fe_falla(mundo_br):
     mundo_br.cfg.estrategias["mezcla"] = Estrategia("mezcla", "promedio_lgbm", ["base_lgbm@v1", "br_lgbm@v1"], corte, {})
     with pytest.raises(ValueError, match="mezcla modelos de FE distintos"):
         _correr(mundo_br, 202001)
+
+
+def test_retroactivo_tambien_puntua_bayesian_ridge(mundo_br):
+    """El retroactivo de 201911 (ADR 0022) pasa por `imputar` cuando hay una estrategia de BR (ADR 0023)."""
+    from pipeline.produccion import puntuar_retroactivo
+    puntuar_retroactivo(201911, mundo_br.al, mundo_br.cfg, mundo_br.tmp)
+    assert mundo_br.meses_en("scores/foto_mes=201911/estrategia=br_9s/") == [201911]
+    assert _meses_imputados(mundo_br) == list(range(201901, 201912))

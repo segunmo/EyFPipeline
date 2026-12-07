@@ -1,8 +1,9 @@
-# 0022. Cada modelo declara su FE; Bayesian Ridge entra a producción como estrategia retadora
+# 0023. Cada modelo declara su FE; Bayesian Ridge entra a producción como estrategia retadora
 
 - Estado: Aceptado (el alumno lo aprobó el 2026-12-06)
 - Fecha: 2026-12-06
 - Decidió: Claude lo propone con lo que trajo el commit `5761653` de Pedro; lo aprueba el alumno
+- Nota de numeración: se escribió como 0022; al traer `origin/main`, ese número ya lo tenía el ADR de Pedro Franz (retroactivo de 201911 y 201912), así que este pasó a 0023 antes de pushearse.
 - Modifica: ADR 0019, punto 1 ("todas las estrategias comparten un solo FE"). El resto del 0019 sigue vigente
 
 ## Contexto

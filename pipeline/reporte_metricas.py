@@ -1,0 +1,459 @@
+"""Lectura automática del reporte: artefactos de drift, alertas, tendencias y comparaciones.
+
+Son funciones puras sobre las tablas que recibe el reporte (sin HTML ni gráficos), para poder
+testearlas y explicarlas solas. `reporte.py` solo las dibuja.
+
+Los umbrales están acá arriba, cada uno con su porqué. El reporte INFORMA, no decide: la
+campeona se cambia en produccion.yaml, y las estrategias se definen con 2019 (HANDOFF §3).
+"""
+import numpy as np
+import pandas as pd
+
+from comun.meses import sumar_meses
+from pipeline.config_produccion import Tiempo
+from pipeline.drift import SUAVIZADO
+
+# El PSI más alto posible con el suavizado de drift.py: toda la masa pasa de un bin a otro que
+# estaba vacío (p. ej. una variable que llega entera en cero y `reparar` deja en nulo).
+# 2·(1−ε)·ln(1/ε) ≈ 18,42. No mide drift: avisa que la variable se rompió.
+TOPE_PSI = 2 * (1 - SUAVIZADO) * np.log(1 / SUAVIZADO)
+
+PSI_ALTO = 0.25              # regla habitual del PSI: > 0,25 es un cambio fuerte
+FRACCION_RECURRENTE = 0.5    # alto en ≥ la mitad de los meses anteriores: es de la variable, no del mes
+AVALANCHA_REPARACIONES = 10  # ~7 % de las 152 variables: ya no es un detalle de formato del archivo
+MIN_ARTEFACTOS = 10          # idem, contado en variables cuyo PSI es artefacto de la reparación
+SALTO_SCORE = 1.5            # p50 del score 50 % arriba (o abajo) de la mediana de los meses anteriores
+PERDIDA_CORTE = 0.10         # el corte fijo deja afuera más del 10 % de la ganancia óptima del mes
+JACCARD_REDUNDANTE = 0.9     # comparten ≥ 90 % de los enviados: la segunda estrategia casi no aporta
+CAIDA_JACCARD = 0.03         # el solapamiento cae 3 puntos de un mes a otro: algo movió el ranking
+MIN_MESES_RECOMENDAR = 3     # con menos meses con clase, cualquier diferencia es ruido
+GANA_FRACCION = 0.75         # para recomendar: gana en ≥ 75 % de los meses...
+GANA_DIFERENCIA = 0.05       # ...y suma > 5 % más de ganancia real que la segunda
+SALTO_NULOS = 0.20           # los nulos de una variable suben 20 puntos de un mes a otro
+CAIDA_AUC = 0.02             # el AUC cae más que lo que se mueve de un mes a otro (~0,01): mirar el modelo
+NO_CRECE = 1e-3              # s/mes: por debajo, un paso no crece (es ruido numérico del ajuste)
+
+COLUMNAS_ALERTAS = ["foto_mes", "nivel", "tipo", "etiqueta", "mensaje", "accion"]
+# Qué hacer ante cada alerta (lo mismo, con más detalle, en docs/OPERACION.md §3)
+ACCIONES = {
+    "tiempo": "Mirar el paso más lento en Tiempos. La salida del mes es válida: no hay que reprocesar.",
+    "calidad_datos": "Pedir el archivo corregido y reprocesar el mes. Si no hay, la salida sirve, con cautela.",
+    "reparaciones": "Ver qué variables son en Calidad de datos. Si el origen manda una corrección, reprocesar.",
+    "score": "Revisar primero Calidad de datos; si está bien, mirar Drift en el anexo.",
+    "drift": "Nada urgente: ver si se repite el mes que viene o si baja el AUC. Ahí, evaluar reentrenar.",
+    "corte": "Anotarlo para revisar la regla de corte con el equipo. Este mes ya no se puede cambiar.",
+}
+NIVELES = {"rojo": 2, "amarillo": 1, "verde": 0}
+
+
+def _millones(x: float) -> str:
+    """254650000 → '254,65M' (coma decimal, como en el resto de los documentos del equipo)."""
+    return f"{x / 1e6:,.2f}M".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _entero(x) -> str:
+    """4500 → '4.500'."""
+    return f"{int(x):,}".replace(",", ".")
+
+
+def _mmss(segundos: float) -> str:
+    """193 → '3:13'."""
+    return f"{int(segundos // 60)}:{int(segundos % 60):02d}"
+
+
+# --- Drift: separar el dato roto del drift real --------------------------------
+
+def marcar_artefactos(drift: pd.DataFrame, reparaciones: pd.DataFrame) -> pd.DataFrame:
+    """Agrega `artefacto` (el PSI viene de una reparación, no de un cambio de la población).
+
+    Regla, verificada con 202001–202006: el drift se calcula sobre el mes REPARADO, así que una
+    columna que `reparar` dejó en nulo da un PSI enorme. Lo es si la variable se reparó en el
+    mes o, para la comparación contra el mes anterior, en ese mes anterior (202003 contra un
+    202002 roto también da PSI alto). El valor solo no alcanza: según los nulos que tenía la
+    referencia, un artefacto da 18,42 pero también 17,9 o 13,6.
+    `capeado` (PSI en el tope teórico) queda como dato informativo.
+    """
+    d = drift.copy()
+    d["contra"] = d["contra"].astype(str)
+    reparadas = set(zip(reparaciones["foto_mes"].astype(int), reparaciones["columna"]))
+    # dtype=bool explícito: con una tabla vacía, una lista vacía quedaría como object y
+    # d[d["artefacto"]] se leería como selección de columnas
+    d["artefacto"] = np.array([
+        (int(m), v) in reparadas or (c == "mes_anterior" and (sumar_meses(int(m), -1), v) in reparadas)
+        for m, v, c in zip(d["foto_mes"], d["variable"], d["contra"])], dtype=bool)
+    d["capeado"] = d["psi"] >= 0.99 * TOPE_PSI
+    return d
+
+
+def marcar_recurrentes(drift: pd.DataFrame) -> pd.DataFrame:
+    """Agrega `recurrente`: la variable ya tenía PSI real alto en ≥ la mitad de los meses previos.
+
+    Ejemplo: Visa_fultimo_cierre da ~6,8 casi todos los meses (cambia con la fecha de cierre).
+    Es un rasgo de la variable: se muestra, pero no se alerta cada mes como algo nuevo.
+    """
+    d = drift.copy()
+    d["recurrente"] = False
+    real = d[~d["artefacto"]]
+    if real.empty:
+        return d
+    alto = (real.groupby(["foto_mes", "variable"])["psi"].max() > PSI_ALTO).unstack(fill_value=False)
+    meses = sorted(alto.index)
+    recurrentes = set()
+    for i, mes in enumerate(meses[1:], start=1):
+        fraccion = alto.loc[meses[:i]].astype(float).mean()
+        recurrentes |= {(mes, v) for v in fraccion[fraccion >= FRACCION_RECURRENTE].index}
+    d["recurrente"] = np.array([(int(m), v) in recurrentes for m, v in zip(d["foto_mes"], d["variable"])],
+                               dtype=bool)
+    return d
+
+
+# --- Datos ---------------------------------------------------------------------
+
+# Qué significa cada anomalía y cada tratamiento de reparar.py, en palabras. Si se suma una regla
+# allá, el test test_toda_anomalia_tiene_su_explicacion obliga a explicarla acá.
+QUE_LLEGO = {
+    "faltante": "la columna no vino en el archivo",
+    "toda_cero": "vino toda en cero (el mes anterior tenía valores)",
+    "toda_nula": "vino toda vacía (el mes anterior tenía valores)",
+    "tipo_no_convertible": "trae valores que no son del tipo esperado",
+    "extra": "columna que no existe en la historia",
+}
+QUE_SE_HIZO = {
+    "a_nulo": ("se dejó en nulo", "LightGBM sabe tratar un nulo; un cero o un texto falso lo engañaría"),
+    "descartar": ("se descartó", "los modelos no la conocen: no se entrenaron con ella"),
+}
+
+
+def tratamientos(reparaciones: pd.DataFrame) -> pd.DataFrame:
+    """Qué llegó → qué se hizo → por qué, con cuántas variables, por mes."""
+    columnas = ["foto_mes", "variables", "que_llego", "que_se_hizo", "por_que"]
+    if reparaciones.empty:
+        return pd.DataFrame(columns=columnas)
+    g = reparaciones.groupby(["foto_mes", "tipo", "regla"]).size().rename("variables").reset_index()
+    g["que_llego"] = g["tipo"].map(QUE_LLEGO).fillna(g["tipo"])
+    g["que_se_hizo"] = [QUE_SE_HIZO.get(r, (r, ""))[0] for r in g["regla"]]
+    g["por_que"] = [QUE_SE_HIZO.get(r, (r, ""))[1] for r in g["regla"]]
+    return g[columnas]
+
+
+def patrones_rotas(reparaciones: pd.DataFrame) -> list[tuple[list[str], dict[int, str]]]:
+    """Agrupa las variables que se rompieron igual en los mismos meses: (variables, {mes: tipo}).
+
+    Si 45 variables llegaron en cero solo en 202006, son un mismo problema: una fila, no 45.
+    Primero las que fallaron en más meses; después, los grupos más grandes.
+    """
+    grupos: dict[tuple, list[str]] = {}
+    for columna, g in reparaciones.groupby("columna"):
+        patron = tuple(sorted((int(m), tipo) for m, tipo in zip(g["foto_mes"], g["tipo"])))
+        grupos.setdefault(patron, []).append(str(columna))
+    orden = sorted(grupos.items(), key=lambda x: (-len(x[0]), -len(x[1]), x[0]))
+    return [(sorted(variables), dict(patron)) for patron, variables in orden]
+
+
+def sospechosas(drift_marcado: pd.DataFrame, reparaciones: pd.DataFrame) -> pd.DataFrame:
+    """Variables raras que `reparar` no toca: solo mira columnas enteras rotas respecto del mes anterior.
+
+    Dos casos: sigue 100 % nula del mes anterior (se rompió antes y no volvió), o sus nulos
+    suben de golpe sin llegar al 100 %.
+    """
+    columnas = ["foto_mes", "variable", "nulos_antes", "nulos_ahora", "lectura"]
+    if drift_marcado.empty or "nulos_actual" not in drift_marcado.columns:
+        return pd.DataFrame(columns=columnas)
+    reparadas = set(zip(reparaciones["foto_mes"].astype(int), reparaciones["columna"]))
+    base = drift_marcado[drift_marcado["contra"] != "mes_anterior"]
+    siempre_nulas = set(base.loc[base["nulos_ref"] >= 1, "variable"])  # ya eran nulas en 2019: no es nuevo
+    filas = []
+    for d in drift_marcado[drift_marcado["contra"] == "mes_anterior"].itertuples(index=False):
+        if (int(d.foto_mes), d.variable) in reparadas or d.variable in siempre_nulas:
+            continue
+        if d.nulos_actual >= 1 and d.nulos_ref >= 1:
+            lectura = "sigue 100 % nula desde el mes anterior"
+        elif d.nulos_actual - d.nulos_ref >= SALTO_NULOS:
+            lectura = f"los nulos suben {(d.nulos_actual - d.nulos_ref) * 100:.0f} puntos"
+        else:
+            continue
+        filas.append((int(d.foto_mes), d.variable, d.nulos_ref, d.nulos_actual, lectura))
+    return pd.DataFrame(filas, columns=columnas).sort_values(["foto_mes", "variable"], ignore_index=True)
+
+
+def resumen_datos(reparaciones: pd.DataFrame, drift: pd.DataFrame) -> pd.DataFrame:
+    """Por mes: variables, reparadas (cantidad, % y por tipo) y nulos después de reparar."""
+    base = drift[drift["contra"].astype(str) != "mes_anterior"]  # una fila por variable y mes
+    t = pd.DataFrame({"foto_mes": sorted(int(m) for m in base["foto_mes"].unique())})
+    if t.empty:
+        return t
+    t["variables"] = t["foto_mes"].map(base.groupby("foto_mes")["variable"].nunique())
+    t["reparadas"] = t["foto_mes"].map(reparaciones.groupby("foto_mes").size()).fillna(0).astype(int)
+    t["pct_reparadas"] = t["reparadas"] / t["variables"]
+    if len(reparaciones):
+        por_tipo = reparaciones.groupby(["foto_mes", "tipo"]).size().unstack(fill_value=0)
+        for tipo in por_tipo.columns:
+            t[tipo] = t["foto_mes"].map(por_tipo[tipo]).fillna(0).astype(int)
+    if "nulos_actual" in base.columns:  # los meses procesados antes de guardarlo no lo tienen
+        g = base.groupby("foto_mes")["nulos_actual"]
+        t["pct_nulos_medio"] = t["foto_mes"].map(g.mean())
+        t["variables_100_nulas"] = t["foto_mes"].map(g.apply(lambda s: int((s >= 1).sum())))
+    return t
+
+
+# --- Scores --------------------------------------------------------------------
+
+def salto_score(scores: pd.DataFrame, estrategia: str) -> pd.Series:
+    """p50 del mes / mediana de p50 de los meses anteriores (de la estrategia dada)."""
+    s = scores[scores["estrategia"] == estrategia].sort_values("foto_mes")
+    p50 = s.set_index("foto_mes")["p50"]
+    return pd.Series({int(m): p50.iloc[i] / p50.iloc[:i].median() for i, m in enumerate(p50.index) if i > 0},
+                     dtype=float)
+
+
+def lectura_jaccard(solapamiento: pd.DataFrame) -> pd.DataFrame:
+    """Agrega una lectura de cada par: ¿son redundantes? ¿cayó el solapamiento?"""
+    t = solapamiento.sort_values(["estrategia_a", "estrategia_b", "foto_mes"]).copy()
+    t["cambio"] = t.groupby(["estrategia_a", "estrategia_b"])["jaccard_top"].diff()
+    lecturas = []
+    for j, cambio in zip(t["jaccard_top"], t["cambio"]):
+        texto = (f"redundantes: comparten {j:.0%} de los enviados" if j >= JACCARD_REDUNDANTE
+                 else f"comparten {j:.0%} de los enviados")
+        if pd.notna(cambio) and cambio <= -CAIDA_JACCARD:
+            texto += f"; cae {-cambio * 100:.1f} puntos contra el mes anterior"
+        lecturas.append(texto)
+    t["lectura"] = lecturas
+    return t.drop(columns="cambio").sort_values(["foto_mes", "estrategia_a"]).reset_index(drop=True)
+
+
+# --- Resultados con clase ------------------------------------------------------
+
+def perdida_corte(maduras: pd.DataFrame) -> pd.DataFrame:
+    """Gap de ganancia (óptima − real) y de envíos (elegidos − óptimo) por mes y estrategia."""
+    t = maduras.copy()
+    t["gap_ganancia"] = t["ganancia_optima"] - t["ganancia_real"]
+    t["gap_envios"] = t["envios"] - t["envios_optimo"]
+    t["gap_pct"] = t["gap_ganancia"] / t["ganancia_optima"].where(t["ganancia_optima"] > 0)
+    t["lectura"] = np.select([t["gap_envios"] > 0, t["gap_envios"] < 0], ["sobre-envío", "sub-envío"],
+                             "en el óptimo")
+    return t
+
+
+def metricas_campania(t: pd.DataFrame) -> pd.DataFrame:
+    """Agrega lo que se lee de una campaña a partir de envíos, aciertos, BAJA_2 del mes y clientes.
+
+    precision: de los enviados, cuántos se iban. captacion: de los que se iban, a cuántos se les
+    envió. lift: cuántas veces mejor que elegir al azar (precisión / tasa de BAJA_2 del mes).
+    """
+    t = t.copy()
+    t["precision"] = t["aciertos"] / t["envios"].where(t["envios"] > 0)
+    t["captacion"] = t["aciertos"] / t["bajas_2"].where(t["bajas_2"] > 0)
+    t["lift"] = t["precision"] / (t["bajas_2"] / t["clientes"]).where(t["bajas_2"] > 0)
+    t["ganancia_por_envio"] = t["ganancia_real"] / t["envios"].where(t["envios"] > 0)
+    return t
+
+
+def meses_comunes(maduras: pd.DataFrame) -> list[int]:
+    """Meses medidos que tienen TODAS las estrategias: los únicos que se pueden sumar y comparar."""
+    if maduras.empty:
+        return []
+    n = maduras["estrategia"].nunique()
+    por_mes = maduras.groupby("foto_mes")["estrategia"].nunique()
+    return sorted(int(m) for m in por_mes[por_mes == n].index)
+
+
+def comparar_estrategias(maduras: pd.DataFrame) -> tuple[pd.DataFrame, str]:
+    """Tabla por estrategia (solo con los meses en común) y una recomendación prudente.
+
+    Con los meses en común: una estrategia que arranca más tarde sumaría menos meses y parecería
+    peor. Un empate no cuenta como mes ganado para nadie.
+    """
+    aviso = (" Es evidencia para discutir con el equipo, no una decisión: la campeona se cambia en "
+             "produccion.yaml y las estrategias se definen con 2019.")
+    if maduras.empty:
+        return pd.DataFrame(), ""
+    comunes = meses_comunes(maduras)
+    if not comunes:
+        return pd.DataFrame(), "Todavía no hay ningún mes medido con todas las estrategias: no se pueden comparar."
+    m = maduras[maduras["foto_mes"].isin(comunes)]
+    maximo = m.groupby("foto_mes")["ganancia_real"].transform("max")
+    lideres = m[m["ganancia_real"] == maximo]
+    ganados = lideres[~lideres["foto_mes"].duplicated(keep=False)]["estrategia"].value_counts()
+    t = (m.groupby("estrategia")
+         .agg(meses=("foto_mes", "nunique"), clientes=("clientes", "sum"), bajas_2=("bajas_2", "sum"),
+              envios=("envios", "sum"), aciertos=("aciertos", "sum"), ganancia_real=("ganancia_real", "sum"),
+              ganancia_optima=("ganancia_optima", "sum"), auc_medio=("auc", "mean"))
+         .join(ganados.rename("meses_ganados")).fillna({"meses_ganados": 0})
+         .sort_values("ganancia_real", ascending=False).reset_index())
+    t["meses_ganados"] = t["meses_ganados"].astype(int)
+    t = metricas_campania(t)
+    if len(t) < 2:
+        return t, ""
+    lider, segunda = t.iloc[0], t.iloc[1]
+    n = len(comunes)
+    base = abs(segunda["ganancia_real"])
+    diferencia = (lider["ganancia_real"] - segunda["ganancia_real"]) / base if base else 0.0
+    detalle = (f"{lider['estrategia']} suma {_millones(lider['ganancia_real'] - segunda['ganancia_real'])} más "
+               f"que {segunda['estrategia']} ({diferencia:.1%}) y gana {lider['meses_ganados']} de {n} meses.")
+    if n < MIN_MESES_RECOMENDAR:
+        texto = f"Sin evidencia suficiente: hay {n} meses con clase (hacen falta {MIN_MESES_RECOMENDAR}). {detalle}"
+    elif lider["meses_ganados"] / n >= GANA_FRACCION and diferencia > GANA_DIFERENCIA:
+        texto = f"Conviene {lider['estrategia']}: {detalle}"
+    else:
+        texto = (f"Sin evidencia suficiente: {detalle} Para recomendar se pide ganar ≥ {GANA_FRACCION:.0%} "
+                 f"de los meses y por > {GANA_DIFERENCIA:.0%}.")
+    return t, texto + aviso
+
+
+def tabla_meses(totales: pd.Series, scores: pd.DataFrame, maduras: pd.DataFrame, reparaciones: pd.DataFrame,
+                campeona: str) -> pd.DataFrame:
+    """Una fila por mes con lo que hay que saber de la campeona, se haya medido o no.
+
+    `se_mide_con`: la clase de m se conoce al cargar m+2. `medido`: ya llegó. `cargado`: pasó por
+    producción (201911 y 201912 se puntúan aparte, ADR 0022: no tienen tiempo ni reparaciones).
+    """
+    s = scores[scores["estrategia"] == campeona].set_index("foto_mes")
+    m = maduras[maduras["estrategia"] == campeona].set_index("foto_mes")
+    t = pd.DataFrame({"foto_mes": sorted({int(x) for x in s.index} | {int(x) for x in totales.index})})
+    mes = t["foto_mes"]
+    t["envios"] = mes.map(s["envios"])
+    t["ganancia_real"] = mes.map(m["ganancia_real"]).astype(float)
+    t["auc"] = mes.map(m["auc"]).astype(float)
+    t["cargado"] = mes.isin(totales.index)
+    t["rotas"] = mes.map(reparaciones.groupby("foto_mes").size()).fillna(0).where(t["cargado"])
+    t["segundos"] = mes.map(totales)
+    t["medido"] = mes.isin(m.index)
+    t["se_mide_con"] = [sumar_meses(x, 2) for x in mes]
+    return t
+
+
+def lectura_reentreno(maduras: pd.DataFrame, reparaciones: pd.DataFrame, campeona: str) -> str:
+    """¿El modelo se degradó? Compara el AUC del último mes medido con el promedio de los anteriores.
+
+    Se sacan los meses con una avalancha de columnas rotas: ahí el AUC baja por el dato, y
+    reentrenar no lo arregla.
+    """
+    rotos = reparaciones.groupby("foto_mes").size()
+    rotos = set(rotos[rotos >= AVALANCHA_REPARACIONES].index)
+    s = maduras[(maduras["estrategia"] == campeona) & ~maduras["foto_mes"].isin(rotos)]
+    s = s.dropna(subset=["auc"]).sort_values("foto_mes")
+    if len(s) < MIN_MESES_RECOMENDAR:
+        return f"¿Reentrenar? Todavía no se sabe: hacen falta {MIN_MESES_RECOMENDAR} meses medidos."
+    ultimo, previo = s.iloc[-1], s["auc"].iloc[:-1].mean()
+    caida = previo - ultimo["auc"]
+    datos = (f"el AUC de {campeona} en {int(ultimo['foto_mes'])} es {ultimo['auc']:.3f}, contra {previo:.3f} "
+             f"de promedio en los meses anteriores")
+    if caida > CAIDA_AUC:
+        return f"¿Reentrenar? Conviene evaluarlo: {datos} (cae más de {CAIDA_AUC})."
+    return f"¿Reentrenar? No hay señal de que haga falta: {datos}. Se avisa si cae más de {CAIDA_AUC}."
+
+
+# --- Operación -----------------------------------------------------------------
+
+def tabla_tiempos(corridas: pd.DataFrame, tiempo: Tiempo) -> pd.DataFrame:
+    """Por mes: total, si cumple el límite y cuál fue el paso más lento."""
+    filas = []
+    for mes, g in corridas.groupby("foto_mes"):
+        por_paso = g.groupby("paso")["segundos"].last()
+        if "total" not in por_paso:
+            continue
+        pasos = por_paso.drop("total")
+        filas.append((int(mes), float(por_paso["total"]), bool(por_paso["total"] <= tiempo.limite_s),
+                      f"{pasos.idxmax()} ({_mmss(pasos.max())})" if len(pasos) else "—"))
+    return pd.DataFrame(filas, columns=["foto_mes", "segundos", "cumple", "paso_mas_lento"])
+
+
+def tendencia_pasos(corridas: pd.DataFrame, limite: float) -> pd.DataFrame:
+    """Pendiente lineal (s/mes) de cada paso y en cuántos meses comprometería el límite.
+
+    `meses_hasta_limite`: si solo ese paso siguiera creciendo a ese ritmo, en cuántos meses se
+    comería el margen que hoy queda (límite − total del último mes). Para `total`, es la
+    proyección directa. Hace falta al menos 3 meses para que la recta signifique algo.
+    """
+    columnas = ["paso", "ultimo_s", "pendiente_s_mes", "meses_hasta_limite"]
+    piv = corridas.pivot_table(index="foto_mes", columns="paso", values="segundos", aggfunc="last").sort_index()
+    if len(piv) < 3 or "total" not in piv.columns:
+        return pd.DataFrame(columns=columnas)
+    x = np.arange(len(piv), dtype=float)  # meses consecutivos: el ledger obliga a procesar en orden
+    margen = max(limite - piv["total"].iloc[-1], 0.0)  # si el total ya pasó el límite, faltan 0 meses
+    filas = []
+    for paso in piv.columns:
+        y = piv[paso]
+        ok = y.notna().to_numpy()
+        if ok.sum() < 3:
+            continue  # p. ej. `reporte` del mes en curso: no se puede medir desde adentro
+        pendiente = float(np.polyfit(x[ok], y.to_numpy()[ok], 1)[0])
+        # menos de 1 ms por mes es "no crece" (polyfit deja ~1e-15 en un paso constante)
+        crece = pendiente > NO_CRECE
+        filas.append((paso, float(y[ok].iloc[-1]), pendiente, margen / pendiente if crece else np.inf))
+    return pd.DataFrame(filas, columns=columnas).sort_values("pendiente_s_mes", ascending=False,
+                                                             ignore_index=True)
+
+
+# --- Alertas -------------------------------------------------------------------
+
+def alertas(corridas: pd.DataFrame, reparaciones: pd.DataFrame, drift_marcado: pd.DataFrame,
+            scores: pd.DataFrame, maduras: pd.DataFrame, campeona: str, tiempo: Tiempo) -> pd.DataFrame:
+    """Una fila por alerta: foto_mes, nivel (rojo/amarillo), tipo, etiqueta corta y mensaje."""
+    filas = []
+
+    def alerta(mes, nivel, tipo, etiqueta, mensaje):
+        filas.append({"foto_mes": int(mes), "nivel": nivel, "tipo": tipo, "etiqueta": etiqueta,
+                      "mensaje": mensaje})
+
+    totales = corridas[corridas["paso"] == "total"].groupby("foto_mes")["segundos"].last()
+    for mes, s in totales.items():
+        # Pasar el límite incumple la consigna; pasar el margen todavía cumple, pero sin aire (ADR 0018)
+        if s > tiempo.limite_s:
+            alerta(mes, "rojo", "tiempo", f"SUPERA {tiempo.limite_s // 60} MIN",
+                   f"tardó {_mmss(s)}: supera el límite de {_mmss(tiempo.limite_s)}")
+        elif s > tiempo.margen_s:
+            alerta(mes, "amarillo", "tiempo", "SIN MARGEN",
+                   f"tardó {_mmss(s)}: pasó los {_mmss(tiempo.margen_s)} de trabajo planificado "
+                   f"(el límite es {_mmss(tiempo.limite_s)})")
+
+    n_reparadas = reparaciones.groupby("foto_mes").size()
+    artefactos = drift_marcado[drift_marcado["artefacto"]].groupby("foto_mes")["variable"].nunique()
+    saltos = salto_score(scores, campeona)
+    meses = sorted({int(m) for m in totales.index} | {int(m) for m in n_reparadas.index}
+                   | {int(m) for m in drift_marcado["foto_mes"]})
+    for mes in meses:
+        r, a, salto = int(n_reparadas.get(mes, 0)), int(artefactos.get(mes, 0)), saltos.get(mes)
+        hay_salto = salto is not None and not (1 / SALTO_SCORE <= salto <= SALTO_SCORE)
+        if r >= AVALANCHA_REPARACIONES and a >= MIN_ARTEFACTOS and hay_salto:
+            # Las tres señales juntas: el problema está en el archivo, no en el modelo.
+            alerta(mes, "rojo", "calidad_datos", "CALIDAD DE DATOS",
+                   f"{r} columnas reparadas, {a} variables con PSI que es artefacto de la reparación y "
+                   f"p50 del score {salto:.1f}× lo habitual: es un problema de datos, no drift del modelo. "
+                   f"Los envíos de este mes son poco confiables.")
+        else:
+            if r >= AVALANCHA_REPARACIONES:
+                alerta(mes, "rojo", "reparaciones", f"{r} REPARACIONES", f"{r} columnas reparadas (avalancha)")
+            elif r >= 1:
+                alerta(mes, "amarillo", "reparaciones", f"{r} REPARACIONES", f"{r} columnas reparadas")
+            if hay_salto:
+                alerta(mes, "amarillo", "score", "SALTO DE SCORE",
+                       f"p50 del score de {campeona} {salto:.2f}× la mediana de los meses anteriores")
+        d = drift_marcado[(drift_marcado["foto_mes"] == mes) & ~drift_marcado["artefacto"]
+                          & ~drift_marcado["recurrente"] & (drift_marcado["psi"] > PSI_ALTO)]
+        if len(d):
+            top = d.groupby("variable")["psi"].max().sort_values(ascending=False)
+            lista = ", ".join(f"{v} ({p:.2f})" for v, p in top.head(5).items())
+            alerta(mes, "amarillo", "drift", "DRIFT REAL",
+                   f"{len(top)} variable{'s' if len(top) > 1 else ''} con PSI real > {PSI_ALTO} "
+                   f"que no venía{'n' if len(top) > 1 else ''} alta{'s' if len(top) > 1 else ''}: {lista}")
+
+    if len(maduras):
+        c = perdida_corte(maduras)
+        for _, f in c[c["estrategia"] == campeona].iterrows():
+            if f["gap_pct"] > PERDIDA_CORTE:
+                alerta(f["foto_mes"], "amarillo", "corte", "PÉRDIDA POR CORTE",
+                       f"se enviaron {_entero(f['envios'])} con óptimo en {_entero(f['envios_optimo'])} "
+                       f"({f['lectura']}): "
+                       f"se perdieron {_millones(f['gap_ganancia'])}, el {f['gap_pct']:.0%} de la ganancia óptima")
+    t = pd.DataFrame(filas, columns=COLUMNAS_ALERTAS)
+    t["accion"] = t["tipo"].map(ACCIONES)
+    t["_orden"] = t["nivel"].map(NIVELES)
+    return t.sort_values(["foto_mes", "_orden"], ascending=[True, False], kind="stable").drop(
+        columns="_orden").reset_index(drop=True)
+
+
+def semaforo(alertas_: pd.DataFrame, mes: int) -> str:
+    """El peor nivel entre las alertas del mes ("verde" si no hay ninguna)."""
+    niveles = alertas_.loc[alertas_["foto_mes"] == mes, "nivel"]
+    return max(niveles, key=NIVELES.get) if len(niveles) else "verde"

@@ -37,9 +37,10 @@ Crean, cambian o borran cosas en el proyecto:
 | `make levantar` | bootstrap, registry, imagen, el resto de la infra, la siembra de 2019 y los modelos (base y Bayesian Ridge) |
 | `make imagen` | construye la imagen con Cloud Build y hace que el job la use. Va **después de cada cambio de código**: Cloud Run fija la imagen al desplegar |
 | `make subir MES=202007 [ARCHIVO=ruta.csv]` | sube el mes y **dispara el pipeline** |
+| `make retroactivo-nube` | puntúa 201911 y 201912 para que el reporte los mida (ADR 0022). Una vez, antes de cargar 202001 y después de cada `reset-nube` |
 | `make simular-nube` | sube 202001 → 202006 de a uno, espera el `ok` de cada uno y frena en el primero que no termina bien |
 | `make reprocesar-nube MES=202003` | libera el ledger y relanza el job (sin volver a subir el archivo) |
-| `make publicar-br-nube` | publica `br_lgbm@v1` (los 9 LightGBM y el imputador de `experimentos/bayesian_ridge/`, ADR 0022) en el bucket de modelos. Una sola vez; `make levantar` ya lo hace |
+| `make publicar-br-nube` | publica `br_lgbm@v1` (los 9 LightGBM y el imputador de `experimentos/bayesian_ridge/`, ADR 0023) en el bucket de modelos. Una sola vez; `make levantar` ya lo hace |
 | `make reset-nube` | vuelve los datos a 2019 (borra todo lo de 2020, también la historia imputada de 2020; no toca los modelos) |
 | `make destruir` | borra toda la infra menos el bucket de modelos y el estado de Terraform |
 | `make entrenar ETAPA=<etapa>` | un job de Cloud Batch en una VM spot, con la misma imagen |
@@ -50,9 +51,17 @@ Crean, cambian o borran cosas en el proyecto:
 - **El mes quedó `en_curso` y no avanza** (el job murió por timeout, memoria o un kill). `make reprocesar-nube MES=<m>`.
 - **Subí un archivo con otro nombre** (`notas.txt`, `202007 (1).csv`). El workflow lo ignora y lo deja en su log. No corre nada.
 - **Subí dos veces el mismo mes.** El segundo job ve el ledger y termina sin hacer nada (ADR 0004). Si el archivo nuevo es una corrección, `make reprocesar-nube`.
-- **Un mes tardó demasiado.** El presupuesto es de 15 min desde la subida, y el trabajo planificado tiene que terminar en 12 (ADR 0018; los umbrales están en `pipeline/produccion.yaml`, sección `tiempo`). El reporte marca `SIN MARGEN` arriba de 12 min y `SUPERA 15 MIN` arriba de 15, y la columna `uso` muestra, por ejemplo, "4:57 de 15:00". En "Segundos por paso" se ve cuál fue el paso lento: hoy los que pesan son `features` y `puntuar`. Un mes reprocesado mide solo el job, no la espera desde la subida original.
+- **Un mes tardó más de 15 min.** El reporte lo marca `SUPERA 15 MIN` (y `SIN MARGEN` desde los 12). La sección Tiempos dice cuál fue el paso más lento. La salida es válida: no hay que reprocesar.
+- **Llegaron variables rotas** (una columna que falta, toda en cero, vacía, con texto o de más). El mes no falla: `reparar` la deja en nulo, o la descarta si está de más. La sección Calidad de datos dice cuáles fueron y qué se hizo. Si el origen manda el archivo corregido, se sube y se corre `make reprocesar-nube MES=<m>`.
+- **`CALIDAD DE DATOS` en rojo** (10 o más variables rotas y los scores corridos). La salida existe, pero es poco confiable: pedir el archivo corregido y reprocesar.
+- **Llegó un mes salteado** (202008 sin 202007). Falla en `validar_entrada`, sin escribir salida. Se procesa el que falta y después `make reprocesar-nube MES=202008`.
+- **El archivo no trae `numero_de_cliente`, tiene clientes repetidos, trae la clase u otro `foto_mes`.** Falla en `validar_entrada`: seguir daría un resultado equivocado. Hay que pedir otro archivo, subirlo y reprocesar.
+- **Baja el AUC o hay `DRIFT REAL`.** No se toca nada en el momento. El anexo B del reporte dice si conviene evaluar un reentreno.
+- **Hay que cambiar la campeona, el corte o sumar una estrategia.** Se edita `pipeline/produccion.yaml` y se corre `make imagen`. Vale desde el mes siguiente.
 - **Falla `imputar` con "no coincide con el sha256"** o **"no existe en el catálogo" para `br_lgbm@v1`**. Falta publicar el modelo (`make publicar-br-nube`) o el imputador del bucket no es el revisado. Si no hay tiempo de arreglarlo, sacar `br_9s` de `produccion.yaml` y `make imagen`: el base no lo necesita.
 - **Dos corridas dan huellas distintas.** Comparalas dentro de la misma plataforma: la nube (linux/amd64) y una Mac (arm64) difieren un poco en `hist_pendiente`, y eso es esperado (ADR 0021). `metricas/huellas_fe/foto_mes=<m>/<fe>.json` (una por FE) tiene el sha256 de cada columna de las features y dice en cuáles está la diferencia.
+
+En local es lo mismo, con los comandos sin `-nube`.
 
 ## 4. La clase, paso a paso
 
@@ -66,7 +75,7 @@ Crean, cambian o borran cosas en el proyecto:
 | Resto de los pasos | ~20 s | |
 | **Total por mes** | **3,5 – 5 min** (estimado 5–6 min en 202009) | el margen es de 12 min y el límite, de 15 |
 
-**Con `br_9s` (ADR 0022) los tiempos son otros.** Medido en Cloud Run el 2026-12-06 (`make simular-nube` 202001–06, T6):
+**Con `br_9s` (ADR 0023) los tiempos son otros.** Medido en Cloud Run el 2026-12-06 (`make simular-nube` 202001–06, T6):
 
 | Tramo | Cuánto | Comentario |
 |---|---|---|
@@ -94,4 +103,4 @@ Con estos tiempos, en la clase el `ok` llega cerca del minuto 9. Si un mes pasa 
 - **Va por el minuto 10 y no terminó:** `make logs MES=<m>` dice en qué paso está. Si está en `features` o `puntuar`, esperar: el timeout del job es de 30 min (red de seguridad, ADR 0018).
 - **Quedó `fallido`:** `make estado-nube` dice el paso y el error. Si es de datos (un archivo raro que `reparar` no cubre), se corrige, `make imagen` y `make reprocesar-nube MES=<m>`. El tiempo del reproceso mide solo el job: la demora cuenta igual para la consigna, así que conviene avisarle al tutor.
 - **El job no arrancó a los 3 min:** en la consola, Workflows → despachar-mes muestra si el evento llegó. Si el nombre del archivo no era `input/<yyyymm>.csv`, el workflow lo ignoró: volver a subirlo con `make subir`, que siempre pone el nombre correcto.
-- **Resultados con clase:** al procesar 202009, el reporte ya muestra la ganancia real de 202007 (la clase madura dos meses después).
+- **Resultados con clase:** la ganancia de un mes se mide dos cargas después. Con 202007 aparece la de 202005; con 202008, la de 202006; con 202009, la de 202007. La de 202008 y 202009 todavía no se puede medir. 201911 y 201912 se miden si antes se corrió `make retroactivo-nube` (ADR 0022).
