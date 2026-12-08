@@ -165,9 +165,12 @@ def buscar(al, datos: dict[int, pd.DataFrame], ref_s: float, tmp: Path, n_trials
     bucket después de cada uno. Si el bucket ya tiene un estudio, sigue desde ahí.
 
     Repetible aunque se corte: el sampler se crea de nuevo en cada trial con la semilla
-    config.SEMILLA + cantidad de trials TERMINADOS. TPE solo aprende de los terminados, así que un
-    trial cortado (que queda FAIL, o que ni llega al bucket si el spot mata el proceso) no cambia
-    lo que se propone después: la corrida retomada propone lo mismo que una sin cortes.
+    config.SEMILLA + trials TERMINADOS + 1000 × trials FALLIDOS. TPE solo aprende de los
+    terminados. Un corte del spot mata el proceso antes de subir el estudio, así que no deja
+    rastro en el bucket: la corrida retomada propone lo mismo que una sin cortes. Un trial que
+    falla con un error (unos parámetros que rompen algo) sí queda FAIL en el bucket; ese FAIL
+    cambia la semilla, así que al relanzar se propone otra cosa y el mismo error no traba el
+    estudio para siempre.
     """
     tmp.mkdir(parents=True, exist_ok=True)
     db, remoto = tmp / "estudio.db", CARPETA + "estudio.db"
@@ -202,7 +205,9 @@ def buscar(al, datos: dict[int, pd.DataFrame], ref_s: float, tmp: Path, n_trials
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     while len(terminados := estudio.get_trials(states=[optuna.trial.TrialState.COMPLETE])) < n_trials:
-        sampler = optuna.samplers.TPESampler(seed=config.SEMILLA + len(terminados), constraints_func=_restriccion)
+        fallidos = estudio.get_trials(states=[optuna.trial.TrialState.FAIL])
+        sampler = optuna.samplers.TPESampler(seed=config.SEMILLA + len(terminados) + 1000 * len(fallidos),
+                                             constraints_func=_restriccion)
         estudio = optuna.load_study(study_name=ESTUDIO, storage=storage, sampler=sampler)
         try:
             estudio.optimize(objetivo, n_trials=1)

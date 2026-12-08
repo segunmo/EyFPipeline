@@ -92,25 +92,46 @@ def test_busqueda_arranca_por_el_trial_0_y_llega_a_n(mundo_t8, datos_chicos, tmp
 
 
 def test_retomar_despues_de_un_corte_propone_lo_mismo(mundo_t8, datos_chicos, tmp_path, monkeypatch):
-    """Un corte del spot en el medio: el trial cortado queda FAIL, los terminados no se repiten y
-    los trials que siguen son los mismos que en una corrida sin cortes."""
+    """Un corte del spot en el medio (el proceso muere: no corre nada más, ni la subida del estudio):
+    los terminados no se repiten y los trials que siguen son los mismos que sin cortes."""
     _sin_estudio(mundo_t8.al)
     entera = o.buscar(mundo_t8.al, datos_chicos, ref_s=1.0, tmp=tmp_path / "a", n_trials=4, rondas_max=5)
     _sin_estudio(mundo_t8.al)
-    original, llamadas = o.entrenar_trial, []
+    original, llamadas, muerto = o.entrenar_trial, [], []
+    subir = mundo_t8.al.datos.subir
 
     def cortar_en_la_segunda(*a, **k):
         llamadas.append(1)
         if len(llamadas) == 2:
+            muerto.append(1)               # desde acá el proceso "ya no existe": no sube nada
             raise RuntimeError("spot")
         return original(*a, **k)
     monkeypatch.setattr(o, "entrenar_trial", cortar_en_la_segunda)
+    monkeypatch.setattr(mundo_t8.al.datos, "subir", lambda *a, **k: None if muerto else subir(*a, **k))
     with pytest.raises(RuntimeError, match="spot"):
         o.buscar(mundo_t8.al, datos_chicos, ref_s=1.0, tmp=tmp_path / "b", n_trials=4, rondas_max=5)
     monkeypatch.setattr(o, "entrenar_trial", original)
+    monkeypatch.setattr(mundo_t8.al.datos, "subir", subir)
     cortada = o.buscar(mundo_t8.al, datos_chicos, ref_s=1.0, tmp=tmp_path / "c", n_trials=4, rondas_max=5)
-    assert any(t.state == optuna.trial.TrialState.FAIL for t in cortada.trials)
     assert [t.params for t in _completos(cortada)] == [t.params for t in _completos(entera)]
+
+
+def test_un_trial_que_falla_siempre_no_traba_el_estudio(mundo_t8, datos_chicos, tmp_path, monkeypatch):
+    """Si unos parámetros fallan con un error (no un corte), queda FAIL en el bucket y, al relanzar,
+    Optuna propone OTROS: si no, el mismo error se repetiría para siempre."""
+    _sin_estudio(mundo_t8.al)
+    original, propuestos = o.entrenar_trial, []
+
+    def falla_el_segundo(datos, receta, *a, **k):
+        propuestos.append(receta["params"]["num_leaves"])
+        if len(propuestos) == 2:
+            raise ValueError("error de estos parámetros")
+        return original(datos, receta, *a, **k)
+    monkeypatch.setattr(o, "entrenar_trial", falla_el_segundo)
+    with pytest.raises(ValueError):
+        o.buscar(mundo_t8.al, datos_chicos, ref_s=1.0, tmp=tmp_path / "a", n_trials=3, rondas_max=5)
+    o.buscar(mundo_t8.al, datos_chicos, ref_s=1.0, tmp=tmp_path / "b", n_trials=3, rondas_max=5)
+    assert propuestos[2] != propuestos[1]   # el relanzamiento no repite los parámetros que fallaron
 
 
 def _estudio_en_memoria(trials):
