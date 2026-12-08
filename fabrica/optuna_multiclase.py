@@ -24,7 +24,9 @@ lista para copiar a referencia/recetas_2019.json (a mano, con commit: la etapa n
 Correr: python -m fabrica optuna_multiclase [--trials N] [--rondas-max N]   (los dos, para pruebas)
 """
 import json
+import time
 
+import lightgbm as lgb
 import numpy as np
 import optuna
 import pandas as pd
@@ -97,3 +99,45 @@ def feval_ganancia(clase: pd.Series, q: float):
     def feval(preds, _datos):
         return "ganancia", float(ganancia_acumulada(clase, a_probabilidad(preds, q)).max()), True
     return feval
+
+
+def entrenar_trial(datos: dict[int, pd.DataFrame], receta: dict, semilla: int,
+                   rondas_max: int = RONDAS_MAX) -> tuple[lgb.Booster, int, float]:
+    """Entrena con 201903–08 y la receta del trial, mirando 201909 para cortar: cuando la ganancia
+    no mejora en PARADA rondas, se queda con la mejor ronda. Devuelve (modelo, mejor ronda,
+    ganancia máxima en 201909 en esa ronda).
+
+    El submuestreo y los pesos son los de comparar_2019.multiclase (los mismos que usa
+    entrenar_multiclase para producción): cambia la fracción de CONTINUA, no cómo se aplica.
+    """
+    train = pd.concat([datos[m] for m in comparar.MESES_AJUSTE])
+    clase = train.pop(config.CLASE)
+    ent = receta["entrenamiento"]
+    keep, y, w = comparar.multiclase(clase, ent, semilla)
+    train = train[keep]
+    valid = datos[comparar.MES_SELECCION]
+    clase_valid = valid[config.CLASE]
+    X_valid = valid.drop(columns=[config.CLASE])
+    # metric None: la única métrica es la ganancia (feval); deterministic y force_row_wise por CLAUDE.md.
+    params = receta["params"] | {"seed": semilla, "deterministic": True, "force_row_wise": True, "metric": "None"}
+    dtrain = lgb.Dataset(train, label=y, weight=w, params=params)
+    dvalid = lgb.Dataset(X_valid, label=clase_valid.map({"CONTINUA": 0, "BAJA_1": 1, "BAJA_2": 2}).to_numpy(),
+                         reference=dtrain, params=params)  # mismos bins que el entrenamiento
+    del train
+    modelo = lgb.train(params, dtrain, num_boost_round=rondas_max, valid_sets=[dvalid], valid_names=["201909"],
+                       feval=feval_ganancia(clase_valid, ent["continua_conservada"]),
+                       callbacks=[lgb.early_stopping(PARADA, verbose=False)])
+    mejor = modelo.best_iteration or rondas_max  # 0 si nunca cortó: entonces usó todas
+    ganancia = float(modelo.best_score["201909"]["ganancia"])
+    return modelo, mejor, ganancia
+
+
+def tiempo_puntuar(modelo: lgb.Booster, X: pd.DataFrame) -> float:
+    """Segundos que tarda el modelo en puntuar X: el menor de dos intentos, para que no lo mueva
+    el ruido de la máquina (es lo que se compara contra la referencia de mc_lgbm@v1)."""
+    tiempos = []
+    for _ in range(2):
+        t0 = time.perf_counter()
+        modelo.predict(X, num_iteration=modelo.best_iteration or None)
+        tiempos.append(time.perf_counter() - t0)
+    return min(tiempos)
