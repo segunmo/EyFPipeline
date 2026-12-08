@@ -53,3 +53,5 @@ Lectura de los resultados:
 - **Local:** los modelos `mc_lgbm@v1` no están en el repo. Para correr el pipeline local hay que entrenarlos con `make entrenar-multiclase` (~1 h, ~32 GB de RAM) o comentar la línea de `mc_9s`.
 - **Probabilidades:** la corrección deshace el submuestreo pero no el peso 0,5 de las BAJA_1. La probabilidad queda en una escala parecida a la del base, no igual. No afecta a un corte top_n; un corte por umbral de probabilidad habría que recalibrarlo.
 - **Reporte:** `mc_9s` aparece como una estrategia más en la tabla de resultados y en la ganancia real, cuando madura la clase de cada mes.
+
+> Nota (2026-12-08): en la corrida en la nube con las 4 estrategias, 202005 tardó 12:50, más que el margen de 12 min y menos que el límite de 15. El alumno decidió **no sacar `br_9s`**: prefiere tener más estrategias y considera que el tiempo alcanza. `br_9s` se saca solo si un mes se acerca al límite de 15 min (la regla del ADR 0025), no por pasar el margen.

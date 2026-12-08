@@ -21,7 +21,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | hecha (T4a 2026-12-05, ADR 0018; T4b 2026-12-06) |
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente (después de T6) |
 | T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | hecha (2026-12-07, ADR 0025): BR empata con el base; `base_9s` campeona, cortes fijados; desplegado en la nube |
-| T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A no se adopta (gana 201910, pierde 201909); B adoptada como alternativa `mc_9s` (ADR 0026), corrida en la nube: 202005 pasó el margen (12:50); falta decidir si se saca `br_9s` |
+| T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A no se adopta (gana 201910, pierde 201909); B adoptada como alternativa `mc_9s` (ADR 0026), corrida en la nube (202005 tardó 12:50; `br_9s` se queda); siguiente candidato: promedio base + multiclase |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
 
@@ -415,7 +415,17 @@ Se prueban de a una pieza, contra el base, con `fabrica/comparar_2019.py` (ceter
 
   `puntuar` pasó de 85–153 s a 224–317 s: los 9 multiclase suman ~2,5–3 min, más que los 1–2 min estimados. **202005 pasó el margen de 12 min** (sigue bajo el límite de 15). Además, `features` crece con la historia: 202007–09 van a estar más cerca del límite.
 - **Ganancia real (informativa, 2020 no elige):** 201911–202004 suma `mc_9s` 1.337,6 M, `base_9s` 1.324,4 M, `br_9s` 1.321,1 M, `base_9s_prop` 1.303,1 M. `mc_9s` gana en 201912, 202001 (+7,6 M) y 202004, empata en 201911 y 202002, y pierde por poco en 202003 (−1,2 M).
-- **Pendiente (decisión del alumno):** por la regla de los ADR 0025 y 0026, como un mes pasó el margen se saca `br_9s` (editar `produccion.yaml`, `make imagen`).
+- **Decidido (2026-12-08):** `br_9s` se queda. El alumno prefiere tener más estrategias y considera que el tiempo alcanza. Se saca solo si un mes se acerca a los 15 min (nota en el ADR 0026).
+- **Análisis sin entrenar,** con las predicciones de 2019 que ya están en `fabrica/comparar_2019/predicciones/`, contra el base, bootstrap pareado:
+
+  | | 201909 top 4.500 | 201910 top 4.500 |
+  |---|---|---|
+  | promedio base + multiclase (probabilidades) | +0,0 M [−4,4; +4,4] | +8,4 M [+2,2; +14,3] |
+  | promedio base + multiclase (rankings) | −1,1 M [−5,5; +3,3] | +9,1 M [+3,3; +15,4] |
+  | promedio base + multiclase + BR | −4,0 M [−9,9; +2,2] | +3,3 M [−2,2; +9,9] |
+  | promedio multiclase + drift | −4,6 M [−9,9; +1,1] | +8,5 M [+2,2; +14,3] |
+
+  El promedio de base y multiclase cumple el criterio con más holgura que la multiclase sola: empata 201909 y gana 201910 con un intervalo que no cruza el 0. Sumar BR empeora. Para la multiclase, el corte top 4.500 también es el mejor de la grilla 3.500–6.000 (sumando 201909 y 201910).
 
 
 ## Pendientes sueltos (no son tareas grandes)
