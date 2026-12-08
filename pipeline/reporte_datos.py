@@ -21,6 +21,7 @@ from comun import config, features_br, metricas
 from comun.almacen import Almacen, Almacenes
 from comun.catalogo import FES, bajar_archivo, leer_manifiesto
 from comun.features import corrected_expression, qi
+from comun.huellas import huella_archivo
 from comun.meses import sumar_meses
 from pipeline import ledger
 from pipeline.config_produccion import ConfigProduccion
@@ -313,21 +314,71 @@ def meses_ajuste(al: Almacenes, cfg: ConfigProduccion) -> list[int]:
                    for m in leer_manifiesto(al.modelos, ref).meses_ajuste})
 
 
-def _calcular_mes(al: Almacenes, mes: int, rotas: set[str], ref: dict[str, dict]) -> dict[str, pd.DataFrame]:
+# --- Perfil de los enviados y trazabilidad -----------------------------------------
+
+# Variables de negocio para contar a quiénes se les envía (nombre para leer)
+PERFIL = {"cliente_antiguedad": "Antigüedad (meses)", "cproductos": "Productos", "mrentabilidad_annual":
+          "Rentabilidad anual ($)", "mcuentas_saldo": "Saldo en cuentas ($)", "ctrx_quarter": "Transacciones del trimestre"}
+
+
+def perfil_enviados(reparado: pd.DataFrame, scores_mes: pd.DataFrame) -> pd.DataFrame:
+    """Mediana de cada variable de PERFIL entre los enviados y en el resto de la cartera, por estrategia.
+
+    Mediana y no promedio: pocos clientes con montos enormes moverían el promedio de toda la cartera.
+    """
+    filas = []
+    columnas = [c for c in PERFIL if c in reparado.columns]
+    for estrategia, s in scores_mes.groupby("estrategia"):
+        enviado = reparado[config.ID].isin(s.loc[s["enviar"] == 1, config.ID])
+        a, b = reparado.loc[enviado, columnas], reparado.loc[~enviado, columnas]
+        filas += [(estrategia, c, float(a[c].median()), float(b[c].median())) for c in columnas]
+    return pd.DataFrame(filas, columns=["estrategia", "variable", "enviados", "resto"])
+
+
+def detalle_corridas(al: Almacenes, cfg: ConfigProduccion, mes: int) -> pd.DataFrame:
+    """Qué se corrió en cada mes, según el ledger: también los que fallaron o quedaron a medias.
+
+    El mes en curso figura `ok`: si el reporte se está armando, la salida ya está escrita.
+    """
+    modelos = ", ".join(sorted({ref for e in cfg.estrategias.values() for ref in e.modelos}))
+    filas = []
+    for rel in al.datos.listar("ledger/"):
+        r = json.loads(al.datos.leer_bytes(rel))
+        m = int(r["mes"])
+        estado = "ok" if m == mes else r["estado"]
+        # la corrida en curso todavía no escribió su archivo en corridas/
+        n = len(al.datos.listar(f"corridas/{m}/")) + (r["estado"] == "en_curso" and m == mes)
+        detalle = f"falló en {r.get('paso')}: {r.get('error')}" if estado == "fallido" else ""
+        filas.append((m, estado, int(n), modelos if estado == "ok" else None, detalle))
+    return pd.DataFrame(filas, columns=["foto_mes", "estado", "corridas_ok", "modelos", "detalle"])
+
+
+def _huella_entrada(al: Almacenes, mes: int, trabajo: Path) -> str | None:
+    """sha256 del archivo de entrada: dice exactamente con qué archivo se procesó el mes."""
+    rel = f"input/{mes}.csv"
+    if not al.entrada.existe(rel):
+        return None
+    return huella_archivo(al.entrada.bajar(rel, trabajo / "reporte_entrada" / f"{mes}.csv"))
+
+
+def _calcular_mes(al: Almacenes, mes: int, trabajo: Path, scores: pd.DataFrame, rotas: set[str],
+                  ref: dict[str, dict]) -> dict[str, pd.DataFrame]:
     """Lo que se calcula una sola vez por mes: compara el archivo como llegó con el mes anterior."""
     crudo = _leer(al.datos, f"historia/crudo/foto_mes={mes}/data.parquet")
+    reparado = _leer(al.datos, f"historia/reparado/foto_mes={mes}/data.parquet")
     previo = _leer(al.datos, f"historia/reparado/foto_mes={sumar_meses(mes, -1)}/data.parquet")
     ids, antes = set(crudo[config.ID]), set(previo[config.ID])
     archivo = pd.DataFrame([{
         "foto_mes": mes, "filas": len(crudo), "clientes": len(ids), "duplicados": len(crudo) - len(ids),
         "columnas": crudo.shape[1], "filas_mes_anterior": len(previo), "clientes_nuevos": len(ids - antes),
-        "clientes_que_no_estan": len(antes - ids)}])
+        "clientes_que_no_estan": len(antes - ids), "huella_entrada": _huella_entrada(al, mes, trabajo)}])
     return {"archivo": archivo, "saltos": saltos(perfil(previo), perfil(crudo), rotas).assign(foto_mes=mes),
-            "drift_ajuste": drift_ajuste(
-                _corregir(_leer(al.datos, f"historia/reparado/foto_mes={mes}/data.parquet")), ref).assign(foto_mes=mes)}
+            "drift_ajuste": drift_ajuste(_corregir(reparado), ref).assign(foto_mes=mes),
+            "perfil_enviados": perfil_enviados(reparado, scores[scores["foto_mes"] == mes]).assign(foto_mes=mes)}
 
 
-def por_mes(al: Almacenes, cfg: ConfigProduccion, mes: int, reparaciones: pd.DataFrame) -> dict[str, pd.DataFrame]:
+def por_mes(al: Almacenes, cfg: ConfigProduccion, mes: int, trabajo: Path, scores: pd.DataFrame,
+            reparaciones: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """Las tablas de _calcular_mes de todos los meses procesados, calculando solo lo que falta.
 
     El mes en curso se recalcula siempre, y los posteriores también: si se reprocesa uno del medio, el
@@ -348,7 +399,7 @@ def por_mes(al: Almacenes, cfg: ConfigProduccion, mes: int, reparaciones: pd.Dat
         if m < mes and guardadas:
             tablas = {r.split("/")[-1].removesuffix(".parquet"): _leer(al.datos, r) for r in guardadas}
         else:
-            tablas = _calcular_mes(al, m, set(reparaciones.loc[reparaciones["foto_mes"] == m, "columna"]), ref)
+            tablas = _calcular_mes(al, m, trabajo, scores, set(reparaciones.loc[reparaciones["foto_mes"] == m, "columna"]), ref)
             for nombre, df in tablas.items():
                 _escribir(al.datos, f"{carpeta}{nombre}.parquet", df)
         for nombre, df in tablas.items():
@@ -507,6 +558,8 @@ def tablas_del_reporte(al: Almacenes, cfg: ConfigProduccion, mes: int, trabajo: 
         scores, clases(), cfg.campeona)})
     intentar("cuánto se movió el score", lambda: {"psi_score": psi_score(scores)})
     intentar("tratamiento de cada estrategia", de_los_modelos)
-    intentar("salud del archivo y drift contra el entrenamiento", lambda: por_mes(al, cfg, mes, reparaciones))
+    intentar("salud del archivo y drift contra el entrenamiento", lambda: por_mes(
+        al, cfg, mes, trabajo, scores, reparaciones))
+    intentar("corridas", lambda: {"detalle_corridas": detalle_corridas(al, cfg, mes)})
     tablas["no_disponible"] = pd.DataFrame(faltan, columns=["tabla", "motivo"])
     return tablas

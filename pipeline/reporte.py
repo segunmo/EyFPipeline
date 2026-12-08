@@ -35,6 +35,7 @@ from comun import config  # noqa: E402
 from pipeline import reporte_metricas as rm  # noqa: E402
 from pipeline.config_produccion import Tiempo  # noqa: E402
 from pipeline.madurar import COLUMNAS_CURVA  # noqa: E402
+from pipeline.reporte_datos import PERFIL  # noqa: E402
 
 SIN_CLASE = "todavía no hay meses con clase completa"
 
@@ -548,6 +549,31 @@ def _diferencias(c) -> str:
     return html + _plegable("Diferencias mes por mes", _tabla(vista, derecha=tuple(vista.columns[2:])))
 
 
+def _numero(x) -> str:
+    """Un valor de cualquier escala: 3 → '3'; 1234.5 → '1.234'."""
+    return "—" if pd.isna(x) else rm._entero(round(x))
+
+
+def _perfil(c) -> str:
+    """Para marketing: en qué se diferencian los clientes a los que se les envía (los dos últimos meses)."""
+    t = c["perfil_enviados"]
+    t = t[t["estrategia"] == c["campeona"]]
+    if t.empty:
+        return ""
+    meses = sorted(t["foto_mes"].unique())[-2:]
+    variables = list(dict.fromkeys(t["variable"]))
+    vista = {"Mediana por cliente": [PERFIL.get(v, v) for v in variables]}
+    for m in reversed(meses):
+        g = t[t["foto_mes"] == m].set_index("variable").reindex(variables)
+        vista[f"{m}: enviados"] = [_numero(x) for x in g["enviados"]]
+        vista[f"{m}: resto"] = [_numero(x) for x in g["resto"]]
+    vista = pd.DataFrame(vista)
+    nota = _nota(f"«Resto» es toda la cartera a la que no se le envió. La mediana es el cliente del medio. Un guion: la "
+                 f"variable llegó rota ese mes. Estrategia {escape(c['campeona'])}.")
+    return _plegable("¿A quiénes se les envía? Perfil de los enviados contra el resto de la cartera",
+                     nota + _tabla(vista, derecha=tuple(vista.columns[1:])))
+
+
 def _resultados(c) -> str:
     maduras, campeona = c["maduras"], c["campeona"]
     if maduras.empty:
@@ -588,7 +614,7 @@ def _resultados(c) -> str:
     vista["AUC BAJA_2"] = por_mes["auc_baja2"].map(_dec)
     vista["AUC BAJA_1 y BAJA_2"] = por_mes["auc"].map(_dec)
     vista["Mes"] = [f"{m} (retroactivo)" if r else str(m) for m, r in zip(por_mes["foto_mes"], por_mes["retroactivo"])]
-    return (html + _plegable("Gráficos: ganancia, acumulada y AUC", curvas)
+    return (html + _perfil(c) + _plegable("Gráficos: ganancia, acumulada y AUC", curvas)
             + _plegable("Detalle mes por mes y estrategia", _tabla(vista, derecha=derecha)))
 
 
@@ -756,7 +782,37 @@ def _tiempos(c) -> str:
         "Tiempo": [f"{rm._mmss(s)} de {rm._mmss(tiempo.limite_s)}" for s in t["segundos"]],
         "¿Cumple?": _html_col(_pill("verde", "CUMPLE") if x else _pill("rojo", "NO CUMPLE") for x in t["cumple"]),
         "Paso más lento": t["paso_mas_lento"]})
-    return html + _grilla(_png(fig), _tabla(vista))
+    crece = ""
+    features = c["corridas"][c["corridas"]["paso"] == "features"].groupby("foto_mes")["segundos"].last()
+    if len(features) > 1 and features.iloc[-1] > features.iloc[0]:
+        crece = _nota(f"<code>features</code> pasó de {rm._mmss(features.iloc[0])} a {rm._mmss(features.iloc[-1])} porque "
+                      f"cada mes vuelve a calcular los históricos de cada cliente desde 201901: hay un mes más de historia y "
+                      f"más clientes. Los tiempos dependen de la máquina que procesó el mes, y no queda registrada: no "
+                      f"mezclar los de la nube con los de una notebook.")
+    return html + _grilla(_png(fig), _tabla(vista)) + crece + _corridas(c)
+
+
+def _corridas(c) -> str:
+    """Trazabilidad: con qué archivo y qué modelos se procesó cada mes, y cuáles fallaron."""
+    d = c["detalle_corridas"]
+    if d.empty:
+        return ""
+    archivo = {f.foto_mes: f for f in c["archivo"].itertuples(index=False)}
+    pastilla = {"ok": ("verde", "OK"), "fallido": ("rojo", "FALLÓ"), "en_curso": ("amarillo", "A MEDIAS")}
+    estado = [_pill(*pastilla.get(f.estado, ("gris", f.estado.upper())))
+              + (" " + _pill("gris", "REPROCESADO") if f.corridas_ok > 1 else "") for f in d.itertuples(index=False)]
+    huellas = [getattr(archivo.get(m), "huella_entrada", None) for m in d["foto_mes"]]
+    vista = pd.DataFrame({
+        "Mes": d["foto_mes"].astype(str), "Estado": _html_col(estado),
+        "Tiempo": [rm._mmss(c["totales"][m]) if m in c["totales"].index else "—" for m in d["foto_mes"]],
+        "Filas leídas": [_entero(getattr(archivo.get(m), "filas", np.nan)) for m in d["foto_mes"]],
+        "Huella del archivo": [h[:12] if isinstance(h, str) else "—" for h in huellas],
+        "Modelos": [x if isinstance(x, str) else "—" for x in d["modelos"]]})
+    if (d["detalle"] != "").any():
+        vista["Detalle"] = d["detalle"]
+    return ("<h3>Corridas</h3>" + _tabla(vista, derecha=("Tiempo", "Filas leídas"))
+            + _nota("La <b>huella</b> (sha256) identifica el archivo exacto que se procesó: si el origen manda otra versión, "
+                    "cambia. Completa en <code>archivo.csv</code>."))
 
 
 # --- Anexo: cerrado, se abre si preguntan --------------------------------------
@@ -943,7 +999,7 @@ def _pasos(c) -> str:
                          "comería el tiempo que queda hasta el límite (0: el total ya lo superó; inf: no crece).")
                  + _tabla(tendencia))
     return html + _nota("En segundos. El paso <code>reporte</code> del último mes no figura: se mide después de armar "
-                        "este reporte. Los meses que fallaron se ven con <code>operar estado</code>.")
+                        "este reporte.")
 
 
 def _definiciones(c) -> str:
@@ -1000,7 +1056,7 @@ SECCIONES = [
     ("1", "resumen", "Resumen", "¿Cómo venimos y qué hay que mirar?", _resumen),
     ("2", "resultados", "Resultados por estrategia", "¿Alguna retadora le gana a la campeona?", _resultados),
     ("3", "datos", "Calidad de datos", "¿Qué llegó roto y qué hizo cada estrategia?", _datos),
-    ("4", "tiempos", "Tiempos", "¿Cada mes se procesa dentro del límite?", _tiempos),
+    ("4", "tiempos", "Tiempos", "¿Cada mes se procesa dentro del límite, y con qué?", _tiempos),
     ("+", "anexo", "Anexo", "El detalle, para cuando haga falta", _anexo),
 ]
 
@@ -1078,6 +1134,8 @@ OPCIONALES = {
     "drift_ajuste": ["foto_mes", "contra", "variable", "psi"], "importancia": ["estrategia", "variable", "importancia"],
     "esperado": ["foto_mes", "estrategia"],
     "comparacion_ic": ["foto_mes", "retadora", "campeona", "diferencia", "ic_bajo", "ic_alto", "jaccard", "meses"],
+    "perfil_enviados": ["foto_mes", "estrategia", "variable", "enviados", "resto"],
+    "detalle_corridas": ["foto_mes", "estado", "corridas_ok", "modelos", "detalle"],
     "no_disponible": ["tabla", "motivo"],
 }
 

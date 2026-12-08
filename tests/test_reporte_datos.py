@@ -240,3 +240,47 @@ def test_una_retadora_igual_a_la_campeona_no_se_distingue():
     assert (t[["diferencia", "ic_bajo", "ic_alto"]] == 0).all().all() and (t["jaccard"] == 1).all()
     assert rm.leer_comparacion(t)["lectura"].tolist() == ["no se distinguen"]
     assert rd.comparar_con_campeona(scores, clase, "a").empty  # una sola estrategia: nada que comparar
+
+
+# --- corridas, perfil y el reporte entero ------------------------------------------
+
+def test_perfil_de_los_enviados():
+    reparado = pd.DataFrame({"numero_de_cliente": range(5), "cproductos": [1, 1, 1, 9, 9], "mcuentas_saldo": np.nan})
+    scores = pd.DataFrame({"estrategia": "a", "numero_de_cliente": range(5), "enviar": [1, 1, 0, 0, 0]})
+    t = rd.perfil_enviados(reparado, scores).set_index("variable")
+    assert t.loc["cproductos", ["enviados", "resto"]].tolist() == [1, 9]
+    assert np.isnan(t.loc["mcuentas_saldo", "enviados"])  # llegó rota: no se inventa un valor
+
+
+def test_el_reporte_con_dos_fe_y_meses_rotos(mundo_br):
+    """De punta a punta: todas las tablas salen, cada FE muestra su tratamiento y los fallidos se ven."""
+    from pipeline import ledger
+    from pipeline.produccion import procesar_mes
+    m = mundo_br
+    procesar_mes(202001, m.al, m.cfg, m.tmp)
+    previo = pd.read_parquet(m.raiz / "datos" / "historia" / "reparado" / "foto_mes=202001" / "data.parquet",
+                             partitioning=None)
+    rota = next(c for c in ("mpayroll", "mcuentas_saldo", "cproductos") if (previo[c] != 0).any())
+    m.escribir_csv(202002, m.entrada(202002).assign(**{rota: 0}))
+    procesar_mes(202002, m.al, m.cfg, m.tmp)
+    assert pd.read_csv(m.ruta_reporte("no_disponible.csv")).empty
+    t = pd.read_csv(m.ruta_reporte("tratamiento.csv"))
+    t = t[t["columna"] == rota].set_index("estrategia")["tratamiento"]
+    assert t["br_9s"] == "estimada" and t["base_9s"] in ("nulo", "nulo_como_cero", "nulo_mixto", "sin_uso")
+    corridas = pd.read_csv(m.ruta_reporte("detalle_corridas.csv")).set_index("foto_mes")
+    assert corridas["estado"].to_dict() == {202001: "ok", 202002: "ok"} and (corridas["corridas_ok"] == 1).all()
+    archivo = pd.read_csv(m.ruta_reporte("archivo.csv"))
+    assert archivo["foto_mes"].tolist() == [202001, 202002] and archivo["huella_entrada"].nunique() == 2
+
+    # 202003 falla (cliente repetido): se ve al volver a armar el reporte
+    malo = m.entrada(202003)
+    m.escribir_csv(202003, pd.concat([malo, malo.head(1)]))
+    with pytest.raises(Exception):
+        procesar_mes(202003, m.al, m.cfg, m.tmp)
+    ledger.liberar(m.al.datos, 202002)
+    procesar_mes(202002, m.al, m.cfg, m.tmp)
+    corridas = pd.read_csv(m.ruta_reporte("detalle_corridas.csv")).set_index("foto_mes")
+    assert corridas.loc[202003, "estado"] == "fallido" and "validar_entrada" in corridas.loc[202003, "detalle"]
+    assert corridas.loc[202002, "corridas_ok"] == 2
+    html = m.ruta_reporte("index.html").read_text(encoding="utf-8")
+    assert "FALLÓ" in html and "REPROCESADO" in html and "&lt;b&gt;" not in html
