@@ -22,6 +22,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente (después de T6) |
 | T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | hecha (2026-12-07, ADR 0025): BR empata con el base; `base_9s` campeona, cortes fijados; desplegado en la nube |
 | T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A no se adopta (gana 201910, pierde 201909); B adoptada como alternativa `mc_9s` (ADR 0026), corrida en la nube (202005 tardó 12:50; `br_9s` se queda); siguiente candidato: promedio base + multiclase |
+| T8 | Búsqueda de hiperparámetros (Optuna) para la multiclase, en Cloud Batch | T7 (pieza B) | pendiente (el alumno la confirmó el 2026-12-08) |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
 
@@ -426,7 +427,27 @@ Se prueban de a una pieza, contra el base, con `fabrica/comparar_2019.py` (ceter
   | promedio multiclase + drift | −4,6 M [−9,9; +1,1] | +8,5 M [+2,2; +14,3] |
 
   El promedio de base y multiclase cumple el criterio con más holgura que la multiclase sola: empata 201909 y gana 201910 con un intervalo que no cruza el 0. Sumar BR empeora. Para la multiclase, el corte top 4.500 también es el mejor de la grilla 3.500–6.000 (sumando 201909 y 201910).
+- **Reglas de corte (2026-12-08), con las mismas predicciones de 2019.** Ganancia sumada de 201909 y 201910:
 
+  | regla | base | multiclase | BR |
+  |---|---|---|---|
+  | top 4.500 (la de hoy) | 555,5 M | 565,4 M | 546,7 M |
+  | 3,5 % de los clientes | 558,3 M | 567,1 M | 548,4 M |
+  | umbral teórico p > C/(G+C) = 0,025 (= máx. ganancia esperada) | 532,7 M | 558,8 M | 540,4 M |
+  | 3 × la suma de las probabilidades | 547,0 M | 529,4 M | 548,9 M |
+  | óptimo de cada mes (oráculo, no se puede usar) | 568,1 M | 571,2 M | 565,0 M |
+
+  - Las reglas que usan la probabilidad como si estuviera calibrada (umbral, ganancia esperada, múltiplos de la suma) mandan de más o de menos y pierden contra un número fijo. Los modelos no están calibrados para BAJA_2: su positivo incluye a las BAJA_1, o tienen pesos.
+  - Entre una cantidad fija y el oráculo hay 6–13 M en dos meses: la curva es plana cerca del máximo y el corte no es donde está la plata.
+  - El 3,5 % le gana a top 4.500 por 2–3 M en 2019, pero en 2020 perdió 13,7 M en 202002 (ADR 0025).
+  - **Conclusión:** se mantiene top 4.500 para todas. Lo que puede mover la aguja es el modelo (T8, promedio base + multiclase), no el corte. Una idea que queda sin probar: umbral sobre P(BAJA_2) sola de la multiclase, que sí apunta a la clase que paga (requiere guardar las tres probabilidades).
+
+
+## T8. Optuna para la multiclase
+
+**Por qué.** La multiclase (`mc_9s`, ADR 0026) usa los hiperparámetros del base, que Optuna eligió para el binario con todas las filas. Con tres clases, las BAJA_1 a medio peso y el 20 % de los CONTINUA, el óptimo seguramente es otro: es la mejora con más potencial de las que quedan (T7).
+
+**Esbozo (a diseñar antes de correr):** una etapa de fábrica en Cloud Batch, con checkpoints en el almacén (el estudio de Optuna en SQLite o en un journal en el bucket). Entrena con 201903–08 y elige con la ganancia en 201909 (como el estudio original del base). 201910 queda para el chequeo final contra el base con `comparar_2019`, con el mismo criterio. Las semillas salen de `comun/config.py`. Un ADR antes de pasar el resultado a producción (`mc_lgbm@v2`).
 
 ## Pendientes sueltos (no son tareas grandes)
 
