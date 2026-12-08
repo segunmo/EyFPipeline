@@ -33,6 +33,7 @@ Diseño de origen: [`docs/superpowers/specs/2026-11-26-pipeline-arquitectura-des
 | [0024](0024-el-retroactivo-de-la-nube-corre-en-cloud-run.md) | `make retroactivo-nube` corre en el job de Cloud Run, no en la laptop (modifica 0022) | Aceptado |
 | [0025](0025-estrategias-finales-y-cortes-elegidos-con-2019.md) | Estrategias finales y cortes elegidos con 2019: `base_9s` campeona, `base_9s_prop` y `br_9s` retadoras (modifica 0019 y 0023, cierra Q3) | Aceptado |
 | [0026](0026-multiclase-como-estrategia-alternativa.md) | La multiclase (`mc_9s`) se suma como estrategia alternativa, no como campeona (modifica 0025) | Aceptado |
+| [0027](0027-mc-lgbm-v2-con-la-receta-de-optuna.md) | `mc_9s` pasa a `mc_lgbm@v2`, entrenado con la receta de Optuna (T8) (modifica 0026) | Propuesto |
 
 ## Plantilla
 
