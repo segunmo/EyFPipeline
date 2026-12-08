@@ -34,6 +34,7 @@ GANA_FRACCION = 0.75         # para recomendar: gana en ≥ 75 % de los meses...
 GANA_DIFERENCIA = 0.05       # ...y suma > 5 % más de ganancia real que la segunda
 SALTO_NULOS = 0.20           # los nulos de una variable suben 20 puntos de un mes a otro
 CAIDA_AUC = 0.02             # el AUC cae más que lo que se mueve de un mes a otro (~0,01): mirar el modelo
+DESVIO_BAJAS = 0.50          # bajas esperadas 50 % lejos de las reales (en 201911 y 201912, hasta 16 %)
 NO_CRECE = 1e-3              # s/mes: por debajo, un paso no crece (es ruido numérico del ajuste)
 
 # Detección que solo avisa. Calibrada con los cambios mes a mes de 2019, sin mirar 2020: sin contar las
@@ -65,6 +66,7 @@ ACCIONES = {
     "calidad_datos": "Pedir el archivo corregido y reprocesar el mes. Si no hay, la salida sirve, con cautela.",
     "reparaciones": "Ver qué variables son en Calidad de datos. Si el origen manda una corrección, reprocesar.",
     "score": "Revisar primero Calidad de datos; si está bien, mirar Drift en el anexo.",
+    "reentreno": "Discutir con el equipo si se entrena un modelo nuevo. Este mes sale igual con el actual.",
     "contagio": "Tenerlo en cuenta al leer los scores. Se arregla reprocesando el mes roto y los siguientes.",
     "rotura_parcial": "Preguntar por esas variables junto con el archivo corregido: puede ser el mismo problema.",
     "drift": "Nada urgente: ver si se repite el mes que viene o si baja el AUC. Ahí, evaluar reentrenar.",
@@ -542,25 +544,66 @@ def tabla_meses(totales: pd.Series, scores: pd.DataFrame, maduras: pd.DataFrame,
     return t
 
 
-def lectura_reentreno(maduras: pd.DataFrame, reparaciones: pd.DataFrame, campeona: str) -> str:
-    """¿El modelo se degradó? Compara el AUC del último mes medido con el promedio de los anteriores.
+COLUMNAS_SENALES = ["senal", "foto_mes", "valor", "umbral", "activa", "detalle"]
 
-    Se sacan los meses con una avalancha de columnas rotas: ahí el AUC baja por el dato, y
-    reentrenar no lo arregla.
+
+def senales_reentreno(maduras: pd.DataFrame, reparaciones: pd.DataFrame, campeona: str, psi_score: pd.DataFrame,
+                      esperado: pd.DataFrame) -> pd.DataFrame:
+    """Las tres señales de que el modelo se está quedando viejo, para la campeona.
+
+    - El AUC cae. Es la más directa, pero llega dos meses tarde.
+    - El score se mueve respecto de 201911–201912. Se sabe el mismo día.
+    - Las bajas esperadas se alejan de las reales. También necesita la clase.
+    Se sacan los meses con una avalancha de columnas rotas: ahí falla el dato, y reentrenar no lo arregla.
     """
     rotos = reparaciones.groupby("foto_mes").size()
     rotos = set(rotos[rotos >= AVALANCHA_REPARACIONES].index)
-    s = maduras[(maduras["estrategia"] == campeona) & ~maduras["foto_mes"].isin(rotos)]
-    s = s.dropna(subset=["auc"]).sort_values("foto_mes")
-    if len(s) < MIN_MESES_RECOMENDAR:
+
+    def de_la_campeona(t, columna):
+        if t.empty or columna not in t.columns:
+            return pd.DataFrame(columns=["foto_mes", columna])
+        return t[(t["estrategia"] == campeona) & ~t["foto_mes"].isin(rotos)].dropna(subset=[columna]).sort_values("foto_mes")
+
+    filas = []
+    auc = "auc_baja2" if "auc_baja2" in maduras.columns and maduras["auc_baja2"].notna().any() else "auc"
+    s = de_la_campeona(maduras, auc)
+    if len(s) >= MIN_MESES_RECOMENDAR:
+        mes, ultimo, previo = int(s["foto_mes"].iloc[-1]), s[auc].iloc[-1], s[auc].iloc[:-1].mean()
+        filas.append(("AUC", mes, previo - ultimo, CAIDA_AUC, previo - ultimo > CAIDA_AUC,
+                      f"{_decimal(ultimo, 3)}, contra {_decimal(previo, 3)} de promedio en los meses anteriores "
+                      f"(avisa si cae más de {_decimal(CAIDA_AUC)})"))
+    s = de_la_campeona(psi_score, "psi_referencia")
+    if len(s):
+        mes, valor = int(s["foto_mes"].iloc[-1]), float(s["psi_referencia"].iloc[-1])
+        filas.append(("Score", mes, valor, PSI_ALTO, valor > PSI_ALTO,
+                      f"PSI {_decimal(valor, 3)} contra 201911 y 201912 (avisa si pasa de {_decimal(PSI_ALTO)})"))
+    s = de_la_campeona(esperado, "desvio_bajas")
+    if len(s):
+        u = s.iloc[-1]
+        filas.append(("Bajas esperadas", int(u["foto_mes"]), float(u["desvio_bajas"]), DESVIO_BAJAS,
+                      abs(u["desvio_bajas"]) > DESVIO_BAJAS,
+                      f"esperaba {_entero(u['bajas_esperadas'])} bajas y hubo {_entero(u['bajas_reales'])} "
+                      f"({_signo(u['desvio_bajas'])}; avisa si se aleja más de {_porcentaje(DESVIO_BAJAS, 0)})"))
+    return pd.DataFrame(filas, columns=COLUMNAS_SENALES)
+
+
+def conviene_reentrenar(senales: pd.DataFrame) -> bool:
+    """El AUC solo alcanza: dice que ordena peor. Las otras dos son indirectas: hacen falta las dos juntas."""
+    activas = set(senales.loc[senales["activa"].astype(bool), "senal"])
+    return "AUC" in activas or len(activas) >= 2
+
+
+def lectura_reentreno(senales: pd.DataFrame) -> str:
+    if "AUC" not in set(senales["senal"]):
         return f"¿Reentrenar? Todavía no se sabe: hacen falta {MIN_MESES_RECOMENDAR} meses medidos."
-    ultimo, previo = s.iloc[-1], s["auc"].iloc[:-1].mean()
-    caida = previo - ultimo["auc"]
-    datos = (f"el AUC de {campeona} en {int(ultimo['foto_mes'])} es {ultimo['auc']:.3f}, contra {previo:.3f} "
-             f"de promedio en los meses anteriores")
-    if caida > CAIDA_AUC:
-        return f"¿Reentrenar? Conviene evaluarlo: {datos} (cae más de {CAIDA_AUC})."
-    return f"¿Reentrenar? No hay señal de que haga falta: {datos}. Se avisa si cae más de {CAIDA_AUC}."
+    n = int(senales["activa"].astype(bool).sum())
+    if conviene_reentrenar(senales):
+        return f"¿Reentrenar? Conviene evaluarlo: {n} de {len(senales)} señales encendidas."
+    if n:
+        cual = senales.loc[senales["activa"].astype(bool), "senal"].iloc[0].lower()
+        return (f"¿Reentrenar? Todavía no: el modelo sigue ordenando bien. Hay una señal encendida ({cual}) para seguir de "
+                f"cerca.")
+    return "¿Reentrenar? No hay señal de que haga falta."
 
 
 # --- Operación -----------------------------------------------------------------
@@ -609,7 +652,7 @@ def tendencia_pasos(corridas: pd.DataFrame, limite: float) -> pd.DataFrame:
 
 def alertas(corridas: pd.DataFrame, reparaciones: pd.DataFrame, drift_marcado: pd.DataFrame,
             scores: pd.DataFrame, maduras: pd.DataFrame, campeona: str, tiempo: Tiempo,
-            contagio: pd.DataFrame | None = None) -> pd.DataFrame:
+            contagio: pd.DataFrame | None = None, senales: pd.DataFrame | None = None) -> pd.DataFrame:
     """Una fila por alerta: foto_mes, nivel (rojo/amarillo), tipo, etiqueta corta y mensaje."""
     filas = []
 
@@ -670,6 +713,11 @@ def alertas(corridas: pd.DataFrame, reparaciones: pd.DataFrame, drift_marcado: p
                               for v, f in top.head(5).iterrows())
             alerta(mes, "amarillo", tipo, etiqueta, f"{len(top)} variable{'s' if len(top) > 1 else ''} {texto}: {lista}")
 
+    if senales is not None and conviene_reentrenar(senales) and len(totales):
+        activas = senales[senales["activa"].astype(bool)]
+        # va en el último mes cargado: es una decisión de ahora, no de cuando se originó cada señal
+        alerta(totales.index.max(), "amarillo", "reentreno", "EVALUAR REENTRENO",
+               "; ".join(f"{f.senal} en {f.foto_mes}: {f.detalle}" for f in activas.itertuples(index=False)))
     if contagio is not None and len(contagio):
         c = contagio[(contagio["estrategia"] == campeona) & (contagio["importancia_recientes"] >= CONTAGIO_ALTO)]
         for f in c.itertuples(index=False):

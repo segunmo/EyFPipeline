@@ -172,3 +172,19 @@ def test_la_importancia_se_suma_por_columna_de_origen():
     info = _info(importancia={"a": 0.3, "a_lag_1": 0.2, "balance_net": 0.5})
     t = rd.importancia({"s": info}).set_index("variable")["importancia"]
     assert t.to_dict() == {"a": pytest.approx(0.5), "mpasivos_margen": 0.25, "mactivos_margen": 0.25}
+
+
+# --- esperado contra real --------------------------------------------------------
+
+def test_esperado_contra_real():
+    scores = pd.DataFrame({"foto_mes": [202001] * 3 + [202002] * 3, "estrategia": "a", "numero_de_cliente": [1, 2, 3] * 2,
+                           "probabilidad": [0.5, 0.25, 0.25] * 2, "enviar": [1, 1, 0] * 2})
+    clase = pd.DataFrame({"foto_mes": [202001] * 3 + [202002] * 3, "numero_de_cliente": [1, 2, 3] * 2,
+                          "clase_ternaria": ["BAJA_2", "BAJA_1", "CONTINUA", None, None, "BAJA_1"]})
+    t = rd.esperado_y_real(scores, clase).set_index("foto_mes")
+    f = t.loc[202001]
+    assert f["bajas_esperadas"] == 1.0 and f["bajas_esperadas_enviados"] == 0.75
+    assert f["ganancia_esperada"] == pytest.approx(0.75 * 1_072_500 - 1.25 * 27_500)
+    assert f["bajas_reales"] == 2 and f["desvio_bajas"] == pytest.approx(-0.5)  # las dos bajas, no solo BAJA_2
+    assert f["bajas_2_enviados"] == 1 and f["ganancia_real"] == 1_072_500 - 27_500
+    assert np.isnan(t.loc[202002, "bajas_reales"]) and t.loc[202002, "ganancia_esperada"] == f["ganancia_esperada"]

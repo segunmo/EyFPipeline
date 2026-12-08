@@ -448,9 +448,12 @@ def _resumen(c) -> str:
                  detalle=f"{_pct(u['ganancia_relativa_optima'])} de la óptima, con {_entero(u['bajas_2'])} BAJA_2")]
     else:
         tarjetas.append(dict(etiqueta="Ganancia acumulada", valor="—", detalle=SIN_CLASE))
+    e = c["esperado"]
+    e = e[(e["foto_mes"] == ultimo) & (e["estrategia"] == c["campeona"])]
+    espera = f"el modelo espera {_entero(e['bajas_esperadas_enviados'].iloc[0])} bajas ahí; " if len(e) else ""
     tarjetas += [
         dict(etiqueta=f"Envíos en {ultimo}", valor=_entero(envios),
-             detalle=f"se miden al cargar {rm.sumar_meses(ultimo, 2)}"),
+             detalle=f"{espera}se miden al cargar {rm.sumar_meses(ultimo, 2)}"),
         dict(etiqueta=f"Variables rotas en {ultimo}", valor=str(int((c["reparaciones"]["foto_mes"] == ultimo).sum())),
              detalle="detectadas y tratadas"),
         dict(etiqueta=f"Tiempo de {ultimo}", valor=rm._mmss(segundos), barra=uso, color=_color_tiempo(segundos, tiempo),
@@ -773,7 +776,15 @@ def _curvas(maduras, curvas, campeona, por_fila=4) -> str:
 
 def _drift(c) -> str:
     d = c["drift_marcado"]
-    html = _nota(escape(rm.lectura_reentreno(c["maduras"], c["reparaciones"], c["campeona"])), "lectura")
+    s = c["senales"]
+    html = _nota(escape(rm.lectura_reentreno(s)), "lectura")
+    if len(s):
+        html += _tabla(pd.DataFrame({
+            "Señal": s["senal"], "Mes": s["foto_mes"].astype(str),
+            "Estado": _html_col(_pill("amarillo", "ENCENDIDA") if a else _pill("verde", "APAGADA") for a in s["activa"]),
+            "Detalle": s["detalle"]}))
+        html += _nota("El AUC solo alcanza para evaluar un reentreno, porque dice que el modelo ordena peor. Las otras dos "
+                      "son indirectas: tienen que encenderse juntas. Los meses con muchas variables rotas no cuentan.")
     if d.empty:
         return html + _vacio("sin datos")
     html += _nota(f"El PSI mide cuánto cambió la distribución de una variable; más de {rm.PSI_ALTO} es un cambio "
@@ -811,12 +822,56 @@ def _drift(c) -> str:
     return html
 
 
+def _esperado(c) -> str:
+    """Bajas esperadas contra reales: un control de calibración. La ganancia esperada va en la tabla."""
+    e = c["esperado"]
+    if e.empty:
+        return ""
+    campeona = c["campeona"]
+    g = e[e["estrategia"] == campeona].sort_values("foto_mes")
+    html = "<h3>Lo que el modelo esperaba y lo que pasó</h3>"
+    medidos = g[g["bajas_reales"].notna()]
+    if len(medidos):
+        u = medidos.iloc[-1]
+        html += _nota(f"En {int(u['foto_mes'])}, <b>{escape(campeona)}</b> esperaba {_entero(u['bajas_esperadas'])} bajas "
+                      f"(BAJA_1 o BAJA_2) en toda la cartera y hubo {_entero(u['bajas_reales'])}.", "lectura")
+    html += _nota("La probabilidad del modelo es de <b>BAJA_1 o BAJA_2</b>, no solo de BAJA_2, la única que paga. Por eso la "
+                  "ganancia esperada queda siempre muy arriba de la real: no es un pronóstico de plata, sirve para comparar "
+                  "un mes con otro apenas se puntúa.")
+    if len(g):
+        x = np.arange(len(g))
+        fig, ax = plt.subplots(figsize=(8, 2.8))
+        ax.bar(x - 0.2, g["bajas_esperadas"], width=0.38, color=SERIES[0], label="esperadas")
+        ax.bar(x + 0.2, g["bajas_reales"].astype(float), width=0.38, color=SERIES[1], label="reales")
+        _franja_retroactivos(ax, list(g["foto_mes"]))
+        ax.set_xticks(x, [str(m) for m in g["foto_mes"]], rotation=45)
+        ax.set_title(f"Bajas (BAJA_1 o BAJA_2) de toda la cartera, {campeona}")
+        ax.margins(y=0.2)
+        ax.legend(loc="upper left", ncols=2)
+        html += _png(fig)
+    e = e.sort_values(["foto_mes", "estrategia"])
+    psi = {(f.foto_mes, f.estrategia): f for f in c["psi_score"].itertuples(index=False)}
+    claves = list(zip(e["foto_mes"], e["estrategia"]))
+    vista = pd.DataFrame({
+        "Mes": e["foto_mes"].astype(str), "Estrategia": e["estrategia"],
+        "Bajas esperadas": e["bajas_esperadas"].map(_entero), "Bajas reales": e["bajas_reales"].map(_entero),
+        "Desvío": e["desvio_bajas"].map(lambda v: "—" if pd.isna(v) else rm._signo(v)),
+        "Esperadas en los enviados": e["bajas_esperadas_enviados"].map(_entero),
+        "Reales en los enviados": e["bajas_reales_enviados"].map(_entero),
+        "de esas, BAJA_2": e["bajas_2_enviados"].map(_entero),
+        "Ganancia esperada": e["ganancia_esperada"].map(rm._millones),
+        "Ganancia real": ["—" if pd.isna(v) else rm._millones(v) for v in e["ganancia_real"]],
+        "PSI del score, mes anterior": [_dec(getattr(psi.get(k), "psi_mes_anterior", np.nan)) for k in claves],
+        "PSI del score, 201911–12": [_dec(getattr(psi.get(k), "psi_referencia", np.nan)) for k in claves]})
+    return html + _plegable("Todas las estrategias, mes por mes", _tabla(vista, derecha=tuple(vista.columns[2:])))
+
+
 def _scores(c) -> str:
     scores, campeona = c["scores"], c["campeona"]
     if scores.empty:
         return _vacio("sin datos")
     html = _nota("Sirve antes de conocer la clase: si la distribución del score salta de un mes a otro, hay que mirar "
-                 "primero Calidad de datos.")
+                 "primero Calidad de datos.") + _esperado(c) + "<h3>Distribución del score</h3>"
     html += _paneles([dict(df=scores, x="foto_mes", y=q, serie="estrategia", titulo=f"{q} de la probabilidad",
                            campeona=campeona) for q in ("p50", "p90", "p99")])
     solapamiento = c["solapamiento"]
@@ -862,6 +917,13 @@ def _definiciones(c) -> str:
         ("AUC BAJA_2", "qué tan bien ordena el modelo a las BAJA_2, las que paga la campaña, sin importar el corte "
                        "(1 es perfecto; 0,5 es azar). Es la principal"),
         ("AUC BAJA_1 y BAJA_2", "la misma medida con los positivos del entrenamiento. Es secundaria: suele dar más alta"),
+        ("Bajas esperadas", "la suma de las probabilidades del modelo. Cuenta BAJA_1 y BAJA_2: se compara con las dos"),
+        ("Ganancia esperada", "la que daría si cada baja esperada entre los enviados fuera BAJA_2. Siempre queda arriba de "
+                              "la real; sirve para comparar meses antes de tener la clase"),
+        ("PSI", "cuánto cambió una distribución entre dos momentos: menos de 0,1 es estable y más de "
+                f"{_dec(rm.PSI_ALTO, 2)}, un cambio fuerte"),
+        ("Prioridad (drift)", "PSI × peso de la variable en la campeona: primero, lo que cambió y además importa"),
+        ("Peso", "qué parte de la ganancia de los árboles viene de las features de esa variable (suma 100 %)"),
         ("Campeona", "la estrategia que define output/churn_<mes>.csv. Las demás corren en paralelo para comparar"),
         ("Retroactivo", "201911 y 201912: los modelos no los vieron y se puntuaron aparte, para tener más meses "
                         "medidos. No hubo envíos reales, ni tiempo, ni reparaciones")]
@@ -873,7 +935,7 @@ def _definiciones(c) -> str:
 
 ANEXO = [("A", "corte", "Corte de envíos: curvas de ganancia y pérdida contra el óptimo", _corte),
          ("B", "drift", "Drift: ¿cambiaron los clientes? ¿hay que reentrenar?", _drift),
-         ("C", "scores", "Scores y coincidencia entre estrategias", _scores),
+         ("C", "scores", "Antes de conocer la clase: esperado contra real, scores y coincidencia", _scores),
          ("D", "pasos", "Tiempo de cada paso y tendencia", _pasos),
          ("E", "definiciones", "Definiciones y estrategias activas", _definiciones)]
 
@@ -964,6 +1026,7 @@ OPCIONALES = {
     "tratamiento": ["foto_mes", "estrategia", "columna", "tratamiento"], "contagio": ["foto_mes", "estrategia"],
     "psi_score": ["foto_mes", "estrategia", "psi_mes_anterior", "psi_referencia"],
     "drift_ajuste": ["foto_mes", "contra", "variable", "psi"], "importancia": ["estrategia", "variable", "importancia"],
+    "esperado": ["foto_mes", "estrategia"],
     "no_disponible": ["tabla", "motivo"],
 }
 
@@ -979,11 +1042,12 @@ def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiem
     drift = rm.preparar_drift(tablas["drift"], tablas["drift_ajuste"], tablas["importancia"], campeona)
     drift_marcado = rm.marcar_parciales(
         rm.marcar_recurrentes(rm.marcar_artefactos(drift, reparaciones)), reparaciones)
+    senales = rm.senales_reentreno(maduras, reparaciones, campeona, tablas["psi_score"], tablas["esperado"])
     alertas = rm.alertas(corridas, reparaciones, drift_marcado, tablas["scores"], maduras, campeona, tiempo,
-                         tablas["contagio"])
+                         tablas["contagio"], senales)
     roturas = rm.roturas(reparaciones, drift_marcado, tablas["saltos"])
     derivadas = {"alertas": alertas, "drift_marcado": drift_marcado, "roturas": roturas,
-                 "salud_archivo": rm.salud_archivo(tablas["archivo"], roturas),
+                 "senales_reentreno": senales, "salud_archivo": rm.salud_archivo(tablas["archivo"], roturas),
                  "con_y_sin_roturas": rm.con_y_sin_roturas(maduras, reparaciones)}
     contexto = {
         "tiempo": tiempo, "campeona": campeona, "alertas": alertas, "corridas": corridas,
@@ -993,7 +1057,7 @@ def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiem
         "estrategias": tablas.get("estrategias", pd.DataFrame()),
         "scores": tablas["scores"], "solapamiento": tablas["solapamiento"], "maduras": maduras,
         "curvas": tablas.get("curvas", pd.DataFrame(columns=COLUMNAS_CURVA)),
-        "roturas": roturas, "salud": derivadas["salud_archivo"], "con_y_sin_roturas": derivadas["con_y_sin_roturas"],
+        "senales": senales, "roturas": roturas, "salud": derivadas["salud_archivo"], "con_y_sin_roturas": derivadas["con_y_sin_roturas"],
     } | {n: tablas[n] for n in OPCIONALES}
     contexto["meses"] = rm.tabla_meses(contexto["totales"], tablas["scores"], maduras, reparaciones, campeona)
     # Las tablas que llegan y las derivadas, como CSV al lado (para quien quiera mirarlas en Excel)

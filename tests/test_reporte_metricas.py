@@ -229,15 +229,27 @@ def test_tabla_meses_dice_cuando_se_mide_cada_uno():
     assert np.isnan(t.loc[201911, "rotas"]) and t.loc[202001, "rotas"] == 0 and t.loc[202002, "rotas"] == 1
 
 
+def _leer_reentreno(m, reparaciones, psi=0.01, desvio=0.1):
+    psi_score = pd.DataFrame({"foto_mes": [202004], "estrategia": "a", "psi_referencia": psi})
+    esperado = pd.DataFrame({"foto_mes": [202004], "estrategia": "a", "desvio_bajas": desvio, "bajas_esperadas": 1100,
+                             "bajas_reales": 1000})
+    return rm.lectura_reentreno(rm.senales_reentreno(m, reparaciones, "a", psi_score, esperado))
+
+
 def test_lectura_de_reentreno():
-    m = _maduras([1e6] * 4, [1e6] * 4)
-    assert "No hay señal" in rm.lectura_reentreno(m, _reparaciones([]), "a")
+    nada, m = _reparaciones([]), _maduras([1e6] * 4, [1e6] * 4)
+    assert "No hay señal" in _leer_reentreno(m, nada)
+    # una señal indirecta sola no alcanza; las dos juntas, sí
+    assert "Todavía no: " in _leer_reentreno(m, nada, desvio=0.6)
+    assert "Todavía no: " in _leer_reentreno(m, nada, psi=0.4)
+    assert "Conviene evaluarlo: 2 de 3" in _leer_reentreno(m, nada, psi=0.4, desvio=-0.6)
+    # el AUC solo, sí
     m.loc[(m["foto_mes"] == 202004) & (m["estrategia"] == "a"), "auc"] = 0.90
-    assert "Conviene evaluarlo" in rm.lectura_reentreno(m, _reparaciones([]), "a")
-    # si ese mes llegó roto, el AUC baja por el dato: reentrenar no lo arregla
+    assert "Conviene evaluarlo: 1 de 3" in _leer_reentreno(m, nada)
+    # si ese mes llegó roto, falla el dato: reentrenar no lo arregla
     rotas = _reparaciones([(202004, f"c{i}") for i in range(20)])
-    assert "No hay señal" in rm.lectura_reentreno(m, rotas, "a")
-    assert "Todavía no se sabe" in rm.lectura_reentreno(_maduras([1e6], [1e6]), _reparaciones([]), "a")
+    assert "No hay señal" in _leer_reentreno(m, rotas, psi=0.4, desvio=0.6)
+    assert "Todavía no se sabe" in _leer_reentreno(_maduras([1e6], [1e6]), nada)
 
 
 # --- variables rotas ---------------------------------------------------------

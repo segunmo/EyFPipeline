@@ -372,6 +372,38 @@ def psi_score(scores: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(filas, columns=["foto_mes", "estrategia", "psi_mes_anterior", "psi_referencia"])
 
 
+def esperado_y_real(scores: pd.DataFrame, clase: pd.DataFrame) -> pd.DataFrame:
+    """Lo que el score anticipa apenas se puntúa y, cuando madura la clase, lo que pasó de verdad.
+
+    La probabilidad p es de BAJA_1 o BAJA_2, los positivos del entrenamiento, no solo de BAJA_2. Por eso la
+    suma de p se compara con las dos bajas, y la ganancia esperada (que paga cada baja como si fuera
+    BAJA_2) queda muy por arriba de la real: se muestra así, con su sesgo a la vista.
+    """
+    c = clase.set_index([config.MES, config.ID])[config.CLASE]
+    maduros = {int(m) for m, g in clase.groupby(config.MES) if g[config.CLASE].notna().all()}
+    filas = []
+    for (mes, estrategia), s in scores.groupby(["foto_mes", "estrategia"]):
+        p, enviado = s["probabilidad"].to_numpy(), s["enviar"].to_numpy() == 1
+        fila = {"foto_mes": int(mes), "estrategia": estrategia, "bajas_esperadas": p.sum(),
+                "bajas_esperadas_enviados": p[enviado].sum(),
+                "ganancia_esperada": (p[enviado] * config.GANANCIA_ACIERTO
+                                      - (1 - p[enviado]) * config.COSTO_ESTIMULO).sum()}
+        if int(mes) in maduros:
+            real = s[config.ID].map(c.loc[mes])
+            baja = real.isin(config.POSITIVOS_MODELO).to_numpy()
+            baja2 = (real == config.POSITIVO_GANANCIA).to_numpy()
+            fila |= {"bajas_reales": int(baja.sum()), "bajas_reales_enviados": int(baja[enviado].sum()),
+                     "bajas_2_enviados": int(baja2[enviado].sum()),
+                     "ganancia_real": float(np.where(baja2, config.GANANCIA_ACIERTO, -config.COSTO_ESTIMULO)[enviado].sum())}
+        filas.append(fila)
+    columnas = ["foto_mes", "estrategia", "bajas_esperadas", "bajas_esperadas_enviados", "ganancia_esperada",
+                "bajas_reales", "bajas_reales_enviados", "bajas_2_enviados", "ganancia_real"]
+    t = pd.DataFrame(filas).reindex(columns=columnas)
+    reales = t["bajas_reales"].astype(float)
+    t["desvio_bajas"] = t["bajas_esperadas"].astype(float) / reales.where(reales > 0) - 1
+    return t
+
+
 # --- Resultados con clase ------------------------------------------------------
 
 def auc_baja2(scores: pd.DataFrame, clase: pd.DataFrame) -> pd.DataFrame:
@@ -419,6 +451,7 @@ def tablas_del_reporte(al: Almacenes, cfg: ConfigProduccion, mes: int, trabajo: 
 
     intentar("AUC de BAJA+2", lambda: {"maduras": maduras.merge(
         auc_baja2(scores, _clases(al, scores[config.MES])), on=["foto_mes", "estrategia"], how="left")})
+    intentar("esperado contra real", lambda: {"esperado": esperado_y_real(scores, _clases(al, scores[config.MES]))})
     intentar("cuánto se movió el score", lambda: {"psi_score": psi_score(scores)})
     intentar("tratamiento de cada estrategia", de_los_modelos)
     intentar("salud del archivo y drift contra el entrenamiento", lambda: por_mes(al, cfg, mes, reparaciones))
