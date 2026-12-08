@@ -353,3 +353,10 @@ El código de `../EyF/competencia/src/` se puede copiar y adaptar, pero este rep
 - retomable tras un corte del spot.
 
 Optuna 5.1.0 entró a `requirements.txt`. 212 tests pasan. Falta correrla en Cloud Batch, con OK. |
+| 2026-12-08 | **T8 hecha: `mc_9s` pasa a `mc_lgbm@v2` (ADR 0027, aceptado).**
+- Optuna corrió en Cloud Batch: 60 trials y desempate. Ganó el trial 17: 30 hojas, lr 0,022, 841 rondas, BAJA_1 a 0,48 y 16 % de CONTINUA.
+- En `comparar_2019` empata con la multiclase de hoy (intervalos que cruzan el 0) y puntúa en la mitad de tiempo.
+- La receta quedó como `multiclase_optuna` en `recetas_2019.json`.
+- `entrenar_multiclase` ahora tiene un mapa versión → receta; v2 es la versión por defecto.
+- v2 se publicó desde Batch y `produccion.yaml` ya lo usa. La imagen está rearmada.
+- Falta medir el tiempo en la nube (reprocesar un mes, con OK). Detalle en T8. |
