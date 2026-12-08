@@ -6,6 +6,8 @@ testearlas y explicarlas solas. `reporte.py` solo las dibuja.
 Los umbrales están acá arriba, cada uno con su porqué. El reporte INFORMA, no decide: la
 campeona se cambia en produccion.yaml, y las estrategias se definen con 2019 (HANDOFF §3).
 """
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -34,6 +36,16 @@ SALTO_NULOS = 0.20           # los nulos de una variable suben 20 puntos de un m
 CAIDA_AUC = 0.02             # el AUC cae más que lo que se mueve de un mes a otro (~0,01): mirar el modelo
 NO_CRECE = 1e-3              # s/mes: por debajo, un paso no crece (es ruido numérico del ajuste)
 
+# Detección que solo avisa. Calibrada con los cambios mes a mes de 2019, sin mirar 2020: sin contar las
+# variables que ese año llegaron rotas, los ceros subieron como mucho 22 puntos y la mediana o el p99
+# cambiaron hasta 3,4 veces en casi todas.
+SALTO_CEROS = 0.30           # la proporción de ceros sube 30 puntos de un mes a otro
+CAMBIO_ESCALA = 5.0          # la mediana o el p99 cambian 5 veces o más
+CAMBIO_CLIENTES = 0.05       # filas, altas o bajas de clientes: más del 5 % del mes anterior
+CONTAGIO_ALTO = 0.01         # los lags y deltas que miran un mes roto pesan ≥ 1 % en el modelo
+# Fechas de las tarjetas: cambian con el calendario, no con los clientes. No se les calcula drift ni escala.
+VARIABLES_FECHA = re.compile(r"_(fultimo_cierre|Fvencimiento|Finiciomora)$")
+
 COLUMNAS_ALERTAS = ["foto_mes", "nivel", "tipo", "etiqueta", "mensaje", "accion"]
 # Qué hacer ante cada alerta (lo mismo, con más detalle, en docs/OPERACION.md §3)
 ACCIONES = {
@@ -41,6 +53,7 @@ ACCIONES = {
     "calidad_datos": "Pedir el archivo corregido y reprocesar el mes. Si no hay, la salida sirve, con cautela.",
     "reparaciones": "Ver qué variables son en Calidad de datos. Si el origen manda una corrección, reprocesar.",
     "score": "Revisar primero Calidad de datos; si está bien, mirar Drift en el anexo.",
+    "contagio": "Tenerlo en cuenta al leer los scores. Se arregla reprocesando el mes roto y los siguientes.",
     "drift": "Nada urgente: ver si se repite el mes que viene o si baja el AUC. Ahí, evaluar reentrenar.",
     "corte": "Anotarlo para revisar la regla de corte con el equipo. Este mes ya no se puede cambiar.",
 }
@@ -55,6 +68,16 @@ def _millones(x: float) -> str:
 def _entero(x) -> str:
     """4500 → '4.500'."""
     return f"{int(x):,}".replace(",", ".")
+
+
+def _porcentaje(x: float, decimales: int = 1) -> str:
+    """0.0543 → '5,4%'."""
+    return f"{x:.{decimales}%}".replace(".", ",")
+
+
+def _signo(x: float) -> str:
+    """0.012 → '+1,2%'."""
+    return f"{x:+.1%}".replace(".", ",")
 
 
 def _mmss(segundos: float) -> str:
@@ -120,7 +143,8 @@ QUE_LLEGO = {
     "extra": "columna que no existe en la historia",
 }
 QUE_SE_HIZO = {
-    "a_nulo": ("se dejó en nulo", "LightGBM sabe tratar un nulo; un cero o un texto falso lo engañaría"),
+    "a_nulo": ("se dejó en nulo", "un cero o un texto falso es un dato inventado; qué pasa después con ese nulo "
+                                  "depende de cada estrategia"),
     "descartar": ("se descartó", "los modelos no la conocen: no se entrenaron con ella"),
 }
 
@@ -135,6 +159,88 @@ def tratamientos(reparaciones: pd.DataFrame) -> pd.DataFrame:
     g["que_se_hizo"] = [QUE_SE_HIZO.get(r, (r, ""))[0] for r in g["regla"]]
     g["por_que"] = [QUE_SE_HIZO.get(r, (r, ""))[1] for r in g["regla"]]
     return g[columnas]
+
+
+# Qué termina recibiendo el modelo de cada estrategia (los códigos los arma reporte_datos.tratamiento)
+TRATAMIENTOS = {
+    "estimada": "la completa con un valor estimado a partir de las otras variables (Bayesian Ridge) y marca que faltaba",
+    "relleno_fijo": "la completa con un valor fijo y marca que faltaba",
+    "nulo": "la deja en nulo, y los modelos aprendieron qué hacer con ese nulo",
+    "nulo_como_cero": "la deja en nulo, pero los modelos leen ese nulo como 0",
+    "nulo_mixto": "la deja en nulo: una parte de los modelos lo lee como 0 y otra aprendió qué hacer",
+    "sin_uso": "la deja en nulo; los modelos no usan esa columna del mes",
+    "descartada": "la descarta: no es una columna conocida",
+}
+
+
+def resumen_tratamiento(tratamiento: pd.DataFrame, psi_score: pd.DataFrame) -> pd.DataFrame:
+    """Por mes roto y estrategia: con cuántas variables hizo cada cosa y cuánto se movió su score ese mes."""
+    filas = []
+    for (mes, estrategia), g in tratamiento.groupby(["foto_mes", "estrategia"]):
+        cuenta = g["tratamiento"].value_counts()
+        que = [f"{cuenta[t]} variable{'s' if cuenta[t] > 1 else ''}: {texto}"
+               for t, texto in TRATAMIENTOS.items() if t in cuenta]
+        filas.append((int(mes), estrategia, len(g), que))
+    t = pd.DataFrame(filas, columns=["foto_mes", "estrategia", "variables", "que_hizo"])
+    psi = {(int(f.foto_mes), f.estrategia): f.psi_mes_anterior for f in psi_score.itertuples(index=False)}
+    t["psi_mes_anterior"] = [psi.get(k, np.nan) for k in zip(t["foto_mes"], t["estrategia"])]
+    return t
+
+
+TIPOS_ROTURA = QUE_LLEGO | {
+    "constante": "quedó con un solo valor (antes variaba)",
+    "salto_ceros": "los ceros subieron de golpe, sin llegar a toda la columna",
+    "salto_nulos": "los nulos subieron de golpe, sin llegar a toda la columna",
+    "sigue_nula": "sigue toda vacía desde el mes anterior",
+    "cambio_escala": "sus valores cambiaron de escala",
+}
+
+
+def roturas(reparaciones: pd.DataFrame, drift_marcado: pd.DataFrame, saltos: pd.DataFrame) -> pd.DataFrame:
+    """El registro único de lo que llegó raro, se haya tratado o no. Es común a todas las estrategias."""
+    columnas = ["foto_mes", "columna", "tipo_rotura", "metrica", "valor", "umbral", "tratada"]
+    r = reparaciones[["foto_mes", "columna", "tipo"]].rename(columns={"tipo": "tipo_rotura"})
+    r = r.assign(metrica="columna entera", valor=1.0, umbral=1.0, tratada=True)
+    s = sospechosas(drift_marcado, reparaciones)
+    antes, ahora = s["nulos_antes"].astype(float), s["nulos_ahora"].astype(float)
+    sigue = antes >= 1
+    n = pd.DataFrame({"foto_mes": s["foto_mes"], "columna": s["variable"],
+                      "tipo_rotura": np.where(sigue, "sigue_nula", "salto_nulos"),
+                      "metrica": np.where(sigue, "proporción de nulos", "suba de nulos"),
+                      "valor": np.where(sigue, ahora, ahora - antes),
+                      "umbral": np.where(sigue, 1.0, SALTO_NULOS), "tratada": False})
+    partes = [p for p in (r, n, saltos.assign(tratada=False)) if len(p)]
+    if not partes:
+        return pd.DataFrame(columns=columnas).astype({"tratada": bool})
+    return pd.concat(partes, ignore_index=True)[columnas].sort_values(["foto_mes", "tipo_rotura", "columna"],
+                                                                      ignore_index=True)
+
+
+def salud_archivo(archivo: pd.DataFrame, roturas_: pd.DataFrame) -> pd.DataFrame:
+    """Los chequeos de cada archivo en formato semáforo: foto_mes, chequeo, valor, umbral, nivel."""
+    filas = []
+    for a in archivo.sort_values("foto_mes").itertuples(index=False):
+        cambio = a.filas / a.filas_mes_anterior - 1
+        for chequeo, valor, texto in (
+                ("Clientes contra el mes anterior", abs(cambio), f"{_entero(a.filas)} ({_signo(cambio)})"),
+                ("Clientes nuevos", a.clientes_nuevos / a.filas_mes_anterior, _entero(a.clientes_nuevos)),
+                ("Clientes que ya no están", a.clientes_que_no_estan / a.filas_mes_anterior,
+                 _entero(a.clientes_que_no_estan))):
+            filas.append((a.foto_mes, chequeo, texto, f"hasta {_porcentaje(CAMBIO_CLIENTES, 0)} del mes anterior",
+                          "amarillo" if valor > CAMBIO_CLIENTES else "verde"))
+        filas.append((a.foto_mes, "Clientes repetidos", _entero(a.duplicados), "0", "rojo" if a.duplicados else "verde"))
+        tipos = roturas_[roturas_["foto_mes"] == a.foto_mes].groupby("tipo_rotura")["columna"].nunique()
+        for chequeo, cuales in (
+                ("Columnas que faltan o sobran", ("faltante", "extra")),
+                ("Columnas con otro tipo de dato", ("tipo_no_convertible",)),
+                ("Columnas enteras en cero o vacías", ("toda_cero", "toda_nula", "sigue_nula")),
+                ("Columnas con un solo valor", ("constante",)),
+                ("Saltos de ceros o de nulos", ("salto_ceros", "salto_nulos")),
+                ("Cambios de escala", ("cambio_escala",))):
+            n = int(sum(tipos.get(t, 0) for t in cuales))
+            filas.append((a.foto_mes, chequeo, _entero(n), "0",
+                          "verde" if n == 0 else "rojo" if n >= AVALANCHA_REPARACIONES else "amarillo"))
+    return pd.DataFrame(filas, columns=["foto_mes", "chequeo", "valor", "umbral", "nivel"])
 
 
 def patrones_rotas(reparaciones: pd.DataFrame) -> list[tuple[list[str], dict[int, str]]]:
@@ -271,6 +377,24 @@ def normalizar(maduras: pd.DataFrame) -> pd.DataFrame:
     if "auc_baja2" not in t.columns:
         t["auc_baja2"] = np.nan
     return t
+
+
+CON_ROTURAS, SIN_ROTURAS = "con variables rotas", "sin variables rotas"
+
+
+def con_y_sin_roturas(maduras: pd.DataFrame, reparaciones: pd.DataFrame) -> pd.DataFrame:
+    """Resultado de cada estrategia en los meses de producción medidos, según si llegaron variables rotas."""
+    m = maduras[~maduras["retroactivo"]]
+    rotos = set(reparaciones["foto_mes"].astype(int))
+    if m.empty or not rotos:
+        return pd.DataFrame(columns=["grupo", "estrategia", "meses"])
+    g = (m.assign(grupo=np.where(m["foto_mes"].isin(rotos), CON_ROTURAS, SIN_ROTURAS))
+         .groupby(["grupo", "estrategia"], as_index=False)
+         .agg(meses=("foto_mes", "nunique"), bajas_2=("bajas_2", "sum"), aciertos=("aciertos", "sum"),
+              ganancia_real=("ganancia_real", "sum"), ganancia_oraculo=("ganancia_oraculo", "sum")))
+    g["captacion"] = g["aciertos"] / g["bajas_2"].where(g["bajas_2"] > 0)
+    g["ganancia_relativa_oraculo"] = g["ganancia_real"] / g["ganancia_oraculo"].where(g["ganancia_oraculo"] > 0)
+    return g
 
 
 def meses_comunes(maduras: pd.DataFrame) -> list[int]:
@@ -426,7 +550,8 @@ def tendencia_pasos(corridas: pd.DataFrame, limite: float) -> pd.DataFrame:
 # --- Alertas -------------------------------------------------------------------
 
 def alertas(corridas: pd.DataFrame, reparaciones: pd.DataFrame, drift_marcado: pd.DataFrame,
-            scores: pd.DataFrame, maduras: pd.DataFrame, campeona: str, tiempo: Tiempo) -> pd.DataFrame:
+            scores: pd.DataFrame, maduras: pd.DataFrame, campeona: str, tiempo: Tiempo,
+            contagio: pd.DataFrame | None = None) -> pd.DataFrame:
     """Una fila por alerta: foto_mes, nivel (rojo/amarillo), tipo, etiqueta corta y mensaje."""
     filas = []
 
@@ -476,6 +601,12 @@ def alertas(corridas: pd.DataFrame, reparaciones: pd.DataFrame, drift_marcado: p
                    f"{len(top)} variable{'s' if len(top) > 1 else ''} con PSI real > {PSI_ALTO} "
                    f"que no venía{'n' if len(top) > 1 else ''} alta{'s' if len(top) > 1 else ''}: {lista}")
 
+    if contagio is not None and len(contagio):
+        c = contagio[(contagio["estrategia"] == campeona) & (contagio["importancia_recientes"] >= CONTAGIO_ALTO)]
+        for f in c.itertuples(index=False):
+            alerta(f.foto_mes, "amarillo", "contagio", "HISTORIA ROTA",
+                   f"{f.recientes} features de este mes usan valores tratados de {f.mes_roto}, que llegó roto "
+                   f"(estrategia {campeona}); pesan el {_porcentaje(f.importancia_recientes)} del modelo")
     if len(maduras):
         c = perdida_corte(maduras)
         for _, f in c[c["estrategia"] == campeona].iterrows():

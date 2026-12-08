@@ -1,8 +1,19 @@
 """Tablas que el reporte calcula leyendo lo que el pipeline ya guardó."""
+import numpy as np
 import pandas as pd
 import pytest
 
+from comun.features import BUSINESS_COLUMNS, BUSINESS_INPUTS
 from pipeline import reporte_datos as rd
+from pipeline import reporte_metricas as rm
+
+
+def _reparaciones(filas):
+    return pd.DataFrame(filas, columns=["foto_mes", "columna", "tipo", "regla"])
+
+
+def _info(**cambios):
+    return {"importancia": {}, "nulo_como_cero": {}, "estimadas": [], "rellenos": {}} | cambios
 
 
 def test_auc_de_baja2_no_premia_a_las_baja1():
@@ -19,6 +30,110 @@ def test_auc_de_baja2_no_premia_a_las_baja1():
 def test_una_tabla_que_falla_no_frena_el_mes():
     maduras = pd.DataFrame({"foto_mes": [202001], "estrategia": ["a"], "auc": [0.9]})
     scores = pd.DataFrame({"foto_mes": [202001], "estrategia": ["a"]})
-    t = rd.tablas_del_reporte(None, scores, maduras)  # sin almacenes: no puede leer la clase
+    vacia = pd.DataFrame(columns=["foto_mes", "columna", "tipo", "detalle", "regla"])
+    t = rd.tablas_del_reporte(None, None, 202001, None, scores, maduras, vacia)  # sin almacenes: no puede leer nada
     pd.testing.assert_frame_equal(t["maduras"], maduras)
-    assert "maduras" in t["no_disponible"]["tabla"].tolist()
+    assert "AUC de BAJA+2" in t["no_disponible"]["tabla"].tolist()
+
+
+# --- modelos -----------------------------------------------------------------
+
+def test_origen_de_una_feature():
+    assert rd.origen("mpayroll") == (("mpayroll",), "")
+    assert rd.origen("ctrx_quarter_hist_media") == (("ctrx_quarter",), "hist_media")
+    assert rd.origen("mpayroll_lag_1_missing") == (("mpayroll",), "lag_1")
+    assert rd.origen("balance_net_delta_2") == (("mpasivos_margen", "mactivos_margen"), "delta_2")
+
+
+def test_las_variables_de_negocio_son_las_del_fe():
+    assert set(rd.NEGOCIO) == set(BUSINESS_COLUMNS)
+    assert {c for cols in rd.NEGOCIO.values() for c in cols} == set(BUSINESS_INPUTS)
+
+
+def test_leer_arboles_dice_quien_lee_el_nulo_como_cero(tmp_path):
+    """Contra un LightGBM de verdad: la columna sin nulos al entrenar lee un nulo como 0; la otra, no."""
+    import lightgbm as lgb
+    rng = np.random.default_rng(12)
+    X = pd.DataFrame({"sin_nulos": rng.normal(size=600), "con_nulos": rng.normal(size=600)})
+    y = (X["sin_nulos"] + X["con_nulos"] > 0).astype(int)
+    X.loc[:200, "con_nulos"] = np.nan
+    modelo = lgb.train({"objective": "binary", "verbose": -1, "min_data_in_leaf": 5}, lgb.Dataset(X, y), 5)
+    modelo.save_model(str(tmp_path / "m.txt"))
+    with open(tmp_path / "m.txt", encoding="utf-8") as f:
+        gain, cero = rd.leer_arboles(f)
+    assert cero == {"sin_nulos": True, "con_nulos": False}
+    real = dict(zip(modelo.feature_name(), modelo.feature_importance("gain")))
+    assert gain == {k: pytest.approx(v, rel=1e-4) for k, v in real.items()}
+    nulo, en_cero = X.assign(sin_nulos=np.nan), X.assign(sin_nulos=0.0)
+    np.testing.assert_array_equal(modelo.predict(nulo), modelo.predict(en_cero))
+
+
+# --- tratamiento y arrastre ----------------------------------------------------
+
+def test_cada_estrategia_muestra_su_tratamiento():
+    rep = _reparaciones([(202002, "a", "toda_cero", "a_nulo"), (202002, "b", "toda_cero", "a_nulo"),
+                         (202002, "c", "faltante", "a_nulo"), (202002, "z", "extra", "descartar")])
+    infos = {"base": _info(nulo_como_cero={"a": 1.0, "b": 0.0}),
+             "imputa": _info(estimadas=["a", "c"], rellenos={"b": 0.0}, nulo_como_cero={"a": 1.0}),
+             "mezcla": _info(nulo_como_cero={"a": 0.5})}
+    t = rd.tratamiento(rep, infos, {202002: 100})
+    que = t.pivot(index="columna", columns="estrategia", values="tratamiento")
+    assert que["base"].to_dict() == {"a": "nulo_como_cero", "b": "nulo", "c": "sin_uso", "z": "descartada"}
+    assert que["imputa"].to_dict() == {"a": "estimada", "b": "relleno_fijo", "c": "estimada", "z": "descartada"}
+    assert que.loc["a", "mezcla"] == "nulo_mixto" and (t["filas_afectadas"] == 100).all()
+    assert set(t["tratamiento"]) == set(rm.TRATAMIENTOS)  # todos se explican
+    psi = pd.DataFrame({"foto_mes": [202002], "estrategia": ["base"], "psi_mes_anterior": [0.4]})
+    r = rm.resumen_tratamiento(t, psi).set_index("estrategia")
+    assert len(r.loc["base", "que_hizo"]) == 4 and r.loc["base", "psi_mes_anterior"] == 0.4
+
+
+def test_arrastre_de_un_mes_roto():
+    rep = _reparaciones([(202002, "mpayroll", "toda_cero", "a_nulo"), (202002, "z", "extra", "descartar")])
+    usa = {"mpayroll": 0.4, "mpayroll_lag_1": 0.2, "m_payroll_delta_2": 0.1, "mpayroll_hist_max": 0.05, "otra_lag_1": 0.25}
+    t = rd.contagio(rep, {"s": _info(importancia=usa)}, [202002, 202003, 202004, 202005]).set_index("foto_mes")
+    assert 202002 not in t.index  # el mes roto no se contagia a sí mismo
+    assert t["features"].to_dict() == {202003: 2, 202004: 2, 202005: 1}  # lag_1 + hist; delta_2 + hist; solo hist
+    assert t["recientes"].to_dict() == {202003: 1, 202004: 1, 202005: 0}
+    assert t.loc[202003, "importancia"] == pytest.approx(0.25) and t.loc[202003, "columnas_rotas"] == 1
+
+
+# --- salud del archivo -----------------------------------------------------------
+
+def test_deteccion_de_saltos():
+    n = 1000
+    antes = pd.DataFrame({"normal": np.arange(1, n + 1.0), "fija": np.arange(n), "ceros": np.arange(1, n + 1.0),
+                          "escala": np.arange(1, n + 1.0), "Visa_fultimo_cierre": 1.0 + np.arange(n) % 2,
+                          "rota": np.arange(n), "vacia": np.nan})
+    ahora = antes.assign(fija=7, ceros=np.where(np.arange(n) < 400, 0, antes["ceros"]), escala=antes["escala"] * 100,
+                         Visa_fultimo_cierre=antes["Visa_fultimo_cierre"] * 100, rota=0, vacia=1.0)
+    s = rd.saltos(rd.perfil(antes), rd.perfil(ahora), {"rota"})
+    assert dict(zip(s["columna"], s["tipo_rotura"])) == {"fija": "constante", "ceros": "salto_ceros",
+                                                         "escala": "cambio_escala"}
+    assert s.set_index("columna").loc["ceros", "valor"] == pytest.approx(0.4)
+    assert s.set_index("columna").loc["escala", "valor"] == pytest.approx(100)
+    assert rd.saltos(rd.perfil(antes), rd.perfil(antes), set()).empty
+
+
+def test_salud_del_archivo_es_un_semaforo():
+    archivo = pd.DataFrame([{"foto_mes": 202006, "filas": 1100, "clientes": 1099, "duplicados": 1, "columnas": 5,
+                             "filas_mes_anterior": 1000, "clientes_nuevos": 10, "clientes_que_no_estan": 10}])
+    rep = _reparaciones([(202006, f"c{i}", "toda_cero", "a_nulo") for i in range(12)]).assign(detalle="")
+    saltos = pd.DataFrame([("x", "salto_ceros", "suba de ceros", 0.5, 0.3, 202006)],
+                          columns=["columna", "tipo_rotura", "metrica", "valor", "umbral", "foto_mes"])
+    drift = rm.marcar_artefactos(pd.DataFrame(columns=["foto_mes", "contra", "variable", "psi"]), rep)
+    roturas = rm.roturas(rep, drift, saltos)
+    assert roturas["tratada"].sum() == 12 and len(roturas) == 13
+    s = rm.salud_archivo(archivo, roturas).set_index("chequeo")["nivel"]
+    assert s["Clientes contra el mes anterior"] == "amarillo" and s["Clientes nuevos"] == "verde"
+    assert s["Clientes repetidos"] == "rojo" and s["Columnas enteras en cero o vacías"] == "rojo"
+    assert s["Saltos de ceros o de nulos"] == "amarillo" and s["Cambios de escala"] == "verde"
+
+
+def test_cuanto_se_movio_el_score():
+    rng = np.random.default_rng(12)
+    p = rng.random(2000)
+    s = pd.concat([pd.DataFrame({"foto_mes": m, "estrategia": "a", "probabilidad": q})
+                   for m, q in ((201912, p), (202001, p), (202002, p ** 4))])
+    t = rd.psi_score(s).set_index("foto_mes")
+    assert t.loc[202001, "psi_mes_anterior"] == pytest.approx(0) and t.loc[202002, "psi_referencia"] > 0.25
+    assert np.isnan(t.loc[201912, "psi_referencia"]) and np.isnan(t.loc[201912, "psi_mes_anterior"])

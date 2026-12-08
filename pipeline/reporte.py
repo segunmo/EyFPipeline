@@ -563,6 +563,95 @@ def _matriz_rotas(c) -> str:
             f"<tbody>{filas}</tbody></table></div>")
 
 
+def _salud(c) -> str:
+    """Los chequeos del archivo de cada mes, como semáforo."""
+    s = c["salud"]
+    if s.empty:
+        return ""
+    meses = sorted(s["foto_mes"].unique())
+    filas = ""
+    for chequeo, g in s.groupby("chequeo", sort=False):
+        por_mes = {f.foto_mes: f for f in g.itertuples(index=False)}
+        celdas = "".join(f"<td><span class='punto {por_mes[m].nivel}' title='{por_mes[m].nivel}'></span> "
+                         f"{escape(por_mes[m].valor)}</td>" for m in meses)
+        filas += f"<tr><td>{escape(chequeo)}</td>{celdas}</tr>"
+    cabecera = "".join(f"<th>{m}</th>" for m in meses)
+    ultimo = s[s["foto_mes"] == meses[-1]]
+    mal = int((ultimo["nivel"] != "verde").sum())
+    return (f"<h3>Salud del archivo: {meses[-1]} pasó {len(ultimo) - mal} de {len(ultimo)} chequeos</h3>"
+            f"<div class='tabla'><table class='matriz'><thead><tr><th>Chequeo</th>{cabecera}</tr></thead>"
+            f"<tbody>{filas}</tbody></table></div>")
+
+
+ETIQUETA_TRATAMIENTO = {"estimada": "estimada", "relleno_fijo": "valor fijo", "nulo": "nulo", "sin_uso": "no la usa",
+                        "nulo_como_cero": "nulo, leído como 0", "nulo_mixto": "nulo, a veces 0",
+                        "descartada": "descartada"}
+
+
+def _tratamiento(c) -> str:
+    """Qué hizo cada estrategia con las variables rotas: resumen a la vista y la matriz completa plegada."""
+    t, campeona = c["tratamiento"], c["campeona"]
+    estrategias = sorted(t["estrategia"].unique(), key=lambda e: (e != campeona, e))
+    r = rm.resumen_tratamiento(t, c["psi_score"])
+    r = r.assign(orden=r["estrategia"].map(estrategias.index)).sort_values(["foto_mes", "orden"],
+                                                                            ascending=[False, True])
+    # Las que hicieron lo mismo (p. ej. dos cortes del mismo modelo) van en una sola fila
+    iguales: dict[tuple, list[str]] = {}
+    for f in r.itertuples(index=False):
+        iguales.setdefault((f.foto_mes, tuple(f.que_hizo), _dec(f.psi_mes_anterior, 2)), []).append(f.estrategia)
+    vista = pd.DataFrame({
+        "Mes": [str(mes) for mes, _, _ in iguales],
+        "Estrategia": _html_col("<br>".join(_nombre_estrategia(e, campeona) for e in es) for es in iguales.values()),
+        "Qué hizo con las variables rotas": _html_col("<br>".join(escape(x) for x in q) for _, q, _ in iguales),
+        "Cuánto se movió su score (PSI)": [p for _, _, p in iguales]})
+    html = ("<h3>Qué hizo cada estrategia con ellas</h3>"
+            + _tabla(vista, derecha=("Cuánto se movió su score (PSI)",))
+            + _nota(f"A todas les llega la columna en nulo; la diferencia está en qué hace cada una después. El PSI compara "
+                    f"su score con el del mes anterior: más de {_dec(rm.PSI_ALTO, 2)} es un cambio fuerte. Que se mueva "
+                    f"menos no prueba que acierte más: eso se sabe con la clase."))
+    matriz = t.pivot_table(index=["foto_mes", "columna"], columns="estrategia", values="tratamiento", aggfunc="first")
+    matriz = matriz[estrategias].map(lambda x: ETIQUETA_TRATAMIENTO.get(x, x)).reset_index()
+    matriz["foto_mes"] = matriz["foto_mes"].astype(str)
+    html += _plegable(f"Variable por variable y estrategia ({len(matriz)})",
+                      _tabla(matriz.rename(columns={"foto_mes": "Mes", "columna": "Variable"})))
+    return html + _con_y_sin_roturas(c)
+
+
+def _con_y_sin_roturas(c) -> str:
+    """Ganancia de cada estrategia en los meses de producción medidos, con y sin variables rotas."""
+    g = c["con_y_sin_roturas"]
+    if g.empty:
+        return ""
+    vista = pd.DataFrame({
+        "Meses medidos": g["grupo"], "Estrategia": g["estrategia"], "Cuántos": g["meses"].astype(str),
+        "Ganancia": g["ganancia_real"].map(rm._millones), "Bajas captadas": g["captacion"].map(_pct),
+        "% del oráculo": g["ganancia_relativa_oraculo"].map(_pct)})
+    rotos = g.loc[g["grupo"] == rm.CON_ROTURAS, "meses"]
+    n = int(rotos.max()) if len(rotos) else 0
+    aviso = _nota(f"Meses medidos con variables rotas: {n}. "
+                  + ("No alcanza para decir qué tratamiento resiste mejor." if n < rm.MIN_MESES_RECOMENDAR else
+                     "Son pocos: es un indicio, no una prueba."))
+    return _plegable("¿Cuánto ganó cada una en los meses con y sin variables rotas?",
+                     aviso + _tabla(vista, derecha=("Cuántos", "Ganancia", "Bajas captadas", "% del oráculo")))
+
+
+def _contagio(c) -> str:
+    """Features de los meses siguientes que arrastran valores de un mes roto (lags, deltas, históricos)."""
+    t = c["contagio"]
+    if t.empty:
+        return ""
+    vista = pd.DataFrame({
+        "Mes": t["foto_mes"].astype(str), "Mes roto": t["mes_roto"].astype(str), "Estrategia": t["estrategia"],
+        "Columnas rotas": t["columnas_rotas"].map(_entero), "Features que las usan": t["features"].map(_entero),
+        "de esas, lags y deltas": t["recientes"].map(_entero), "Peso en el modelo": t["importancia"].map(_pct2)})
+    return _plegable(
+        "Arrastre a los meses siguientes: features que usan valores de un mes roto",
+        _nota("Un lag o un delta miran uno o dos meses atrás; los históricos (máximo, mínimo, media y pendiente), toda la "
+              "historia. <b>Peso</b>: qué parte de la ganancia de los árboles viene de esas features.")
+        + _tabla(vista, derecha=("Columnas rotas", "Features que las usan", "de esas, lags y deltas",
+                                 "Peso en el modelo")))
+
+
 def _datos(c) -> str:
     reparaciones, resumen = c["reparaciones"], c["resumen_datos"]
     total = int(resumen["variables"].max()) if len(resumen) else 0
@@ -573,19 +662,24 @@ def _datos(c) -> str:
                      f"{total} que trae el archivo. Todas se trataron y ningún mes se frenó por eso.", "lectura")
         t = rm.tratamientos(reparaciones)
         html += "<h3>Qué variable se rompió y cuándo</h3>" + _matriz_rotas(c)
-        html += "<h3>Qué se hizo con ellas</h3>" + _tabla(t.assign(foto_mes=t["foto_mes"].astype(str)).rename(columns={
-            "foto_mes": "Mes", "variables": "Variables", "que_llego": "Qué llegó", "que_se_hizo": "Qué se hizo",
-            "por_que": "Por qué"}))
+        if c["tratamiento"].empty:  # no se pudieron leer los modelos: al menos, lo que hizo `reparar`
+            html += "<h3>Qué se hizo con ellas</h3>" + _tabla(
+                t.assign(foto_mes=t["foto_mes"].astype(str)).rename(columns={
+                    "foto_mes": "Mes", "variables": "Variables", "que_llego": "Qué llegó",
+                    "que_se_hizo": "Qué se hizo", "por_que": "Por qué"}))
+        else:
+            html += _tratamiento(c)
     else:
         html = _vacio("✓ ninguna variable llegó rota", ok=True)
-    raras = rm.sospechosas(c["drift_marcado"], reparaciones)
+    html += _salud(c) + _contagio(c)
+    raras = c["roturas"][~c["roturas"]["tratada"].astype(bool)]
     if len(raras):
-        vista = raras.assign(foto_mes=raras["foto_mes"].astype(str), nulos_antes=raras["nulos_antes"].map(_pct),
-                             nulos_ahora=raras["nulos_ahora"].map(_pct))
-        html += _plegable(f"Sospechosas que no se tocaron ({len(raras)}): siguen vacías o les subieron los nulos",
-                          _tabla(vista.rename(columns={
-                              "foto_mes": "Mes", "variable": "Variable", "nulos_antes": "Nulos, mes anterior",
-                              "nulos_ahora": "Nulos, este mes", "lectura": "Lectura"})))
+        vista = pd.DataFrame({
+            "Mes": raras["foto_mes"].astype(str), "Variable": raras["columna"],
+            "Qué pasó": raras["tipo_rotura"].map(rm.TIPOS_ROTURA), "Medida": raras["metrica"],
+            "Valor": raras["valor"].map(lambda x: _dec(x, 2)), "Umbral": raras["umbral"].map(lambda x: _dec(x, 2))})
+        html += _plegable(f"Otras señales, solo como aviso ({len(raras)}): no se tocó el dato",
+                          _tabla(vista, derecha=("Valor", "Umbral")))
     if len(reparaciones):
         columnas = [x for x in ["foto_mes", "columna", "tipo", "detalle", "regla"] if x in reparaciones.columns]
         html += _plegable(f"Registro completo ({len(reparaciones)} variables tratadas)",
@@ -777,7 +871,7 @@ def _anexo(c) -> str:
 SECCIONES = [
     ("1", "resumen", "Resumen", "¿Cómo venimos y qué hay que mirar?", _resumen),
     ("2", "resultados", "Resultados por estrategia", "¿Cuánto ganó cada una y cuál ordena mejor?", _resultados),
-    ("3", "datos", "Calidad de datos", "¿Qué variables llegaron rotas y qué se hizo?", _datos),
+    ("3", "datos", "Calidad de datos", "¿Qué llegó roto y qué hizo cada estrategia?", _datos),
     ("4", "tiempos", "Tiempos", "¿Cada mes se procesa dentro del límite?", _tiempos),
     ("+", "anexo", "Anexo", "El detalle, para cuando haga falta", _anexo),
 ]
@@ -848,6 +942,15 @@ def _campeona(tablas: dict) -> str:
     return nombres[0] if nombres else ""
 
 
+# Las tablas de reporte_datos.py: si alguna no se pudo calcular, va vacía y su parte del reporte no aparece
+OPCIONALES = {
+    "archivo": ["foto_mes"], "saltos": ["foto_mes", "columna", "tipo_rotura", "metrica", "valor", "umbral"],
+    "tratamiento": ["foto_mes", "estrategia", "columna", "tratamiento"], "contagio": ["foto_mes", "estrategia"],
+    "psi_score": ["foto_mes", "estrategia", "psi_mes_anterior", "psi_referencia"],
+    "no_disponible": ["tabla", "motivo"],
+}
+
+
 def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiempo,
                     avisos: list[str] | None = None) -> Path:
     destino = Path(destino)
@@ -856,7 +959,13 @@ def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiem
     corridas, reparaciones, maduras = tablas["corridas"], tablas["reparaciones"], tablas["maduras"]
     campeona = _campeona(tablas)
     drift_marcado = rm.marcar_recurrentes(rm.marcar_artefactos(tablas["drift"], reparaciones))
-    alertas = rm.alertas(corridas, reparaciones, drift_marcado, tablas["scores"], maduras, campeona, tiempo)
+    tablas = {n: pd.DataFrame(columns=cols) for n, cols in OPCIONALES.items()} | tablas
+    alertas = rm.alertas(corridas, reparaciones, drift_marcado, tablas["scores"], maduras, campeona, tiempo,
+                         tablas["contagio"])
+    roturas = rm.roturas(reparaciones, drift_marcado, tablas["saltos"])
+    derivadas = {"alertas": alertas, "drift_marcado": drift_marcado, "roturas": roturas,
+                 "salud_archivo": rm.salud_archivo(tablas["archivo"], roturas),
+                 "con_y_sin_roturas": rm.con_y_sin_roturas(maduras, reparaciones)}
     contexto = {
         "tiempo": tiempo, "campeona": campeona, "alertas": alertas, "corridas": corridas,
         "totales": corridas[corridas["paso"] == "total"].groupby("foto_mes")["segundos"].last(),
@@ -865,11 +974,11 @@ def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiem
         "estrategias": tablas.get("estrategias", pd.DataFrame()),
         "scores": tablas["scores"], "solapamiento": tablas["solapamiento"], "maduras": maduras,
         "curvas": tablas.get("curvas", pd.DataFrame(columns=COLUMNAS_CURVA)),
-        "no_disponible": tablas.get("no_disponible", pd.DataFrame(columns=["tabla", "motivo"])),
-    }
+        "roturas": roturas, "salud": derivadas["salud_archivo"], "con_y_sin_roturas": derivadas["con_y_sin_roturas"],
+    } | {n: tablas[n] for n in OPCIONALES}
     contexto["meses"] = rm.tabla_meses(contexto["totales"], tablas["scores"], maduras, reparaciones, campeona)
     # Las tablas que llegan y las derivadas, como CSV al lado (para quien quiera mirarlas en Excel)
-    for nombre, df in (tablas | {"alertas": alertas, "drift_marcado": drift_marcado}).items():
+    for nombre, df in (tablas | derivadas).items():
         df.to_csv(destino / f"{nombre}.csv", index=False)
     # El estilo de los gráficos solo vale acá adentro: no cambia matplotlib para el resto del proceso
     with plt.rc_context(ESTILO_GRAFICOS):

@@ -339,7 +339,8 @@ def _reporte(ctx):
               "maduras": _leer_parquet(al.datos, "metricas/maduras.parquet"),
               "curvas": _leer_parquet(al.datos, "metricas/curvas.parquet"),
               "estrategias": _tabla_estrategias(ctx["cfg"])}
-    tablas |= tablas_del_reporte(al, ctx["todos_scores"], tablas["maduras"])
+    tablas |= tablas_del_reporte(al, ctx["cfg"], ctx["mes"], ctx["trabajo"], ctx["todos_scores"], tablas["maduras"],
+                                 tablas["reparaciones"])
     destino = generar_reporte(tablas, ctx["trabajo"] / "reporte", ctx["cfg"].tiempo,
                               _avisos(ctx["cfg"])).parent
     for archivo in sorted(destino.iterdir()):
