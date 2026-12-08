@@ -6,6 +6,7 @@ import pandas as pd
 
 from comun import config
 from fabrica import comparar_2019 as c
+from fabrica import optuna_multiclase as o
 
 
 def test_recetas_son_las_de_los_ensambles():
@@ -33,6 +34,20 @@ def test_multiclase_es_el_base_con_otra_forma_de_entrenar():
     base, multi = recetas["base"], recetas["multiclase"]
     assert multi["entrenamiento"] == {"objetivo": "multiclase", "peso_baja1": 0.5, "continua_conservada": 0.2}
     assert {k: v for k, v in multi.items() if k != "entrenamiento"} == base
+
+
+def test_multiclase_optuna_es_el_ganador_de_t8():
+    """T8: el trial 17 de la etapa optuna_multiclase (resumen.json en el bucket). Mismo modelo de
+    referencia (FE) que el base; los params que Optuna no buscó quedan como en el base."""
+    recetas = json.loads(c.RECETAS.read_text())["recetas"]
+    base, opt = recetas["base"], recetas["multiclase_optuna"]
+    assert (opt["estudio"], opt["trial"], opt["rondas"]) == ("optuna_multiclase", 17, 841)
+    assert opt["modelo"] == base["modelo"] and "fe" not in opt
+    assert opt["entrenamiento"]["objetivo"] == "multiclase"
+    assert opt["params"]["objective"] == "multiclass" and opt["params"]["num_class"] == 3
+    buscados = set(o.ESPACIO) | {"objective", "num_class"}
+    assert {k: v for k, v in opt["params"].items() if k not in buscados} == \
+        {k: v for k, v in base["params"].items() if k not in buscados}
 
 
 def test_multiclase_submuestrea_continua_y_pesa_baja1():

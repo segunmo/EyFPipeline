@@ -1,5 +1,5 @@
 {
- "origen": "experimentos/{base,bayesian_ridge}/ensamble.json (params del ensamble final, sin la semilla; la comparación las entrena con 201903–201908). tests/test_comparar_2019.py verifica que coincidan. La receta drift (experimento A de T7) es la de base con otro FE: tests/test_comparar_2019.py verifica que params y rondas sean iguales. La receta multiclase (pieza B de T7) es la de base con otra forma de entrenar (`entrenamiento`): tests/test_comparar_2019.py verifica que el resto sea igual.",
+ "origen": "experimentos/{base,bayesian_ridge}/ensamble.json (params del ensamble final, sin la semilla; la comparación las entrena con 201903–201908). tests/test_comparar_2019.py verifica que coincidan. La receta drift (experimento A de T7) es la de base con otro FE: tests/test_comparar_2019.py verifica que params y rondas sean iguales. La receta multiclase (pieza B de T7) es la de base con otra forma de entrenar (`entrenamiento`): tests/test_comparar_2019.py verifica que el resto sea igual. La receta multiclase_optuna (T8) es el ganador del desempate de la etapa optuna_multiclase (trial 17, copiado de su resumen.json): params de LightGBM y forma de entrenar buscados con Optuna; tests/test_comparar_2019.py verifica que lo que no se buscó sea igual al base.",
  "recetas": {
   "base": {
    "modelo": "base_lgbm@v1",
@@ -109,6 +109,38 @@
     "is_unbalance": false,
     "max_bin": 31,
     "feature_pre_filter": false
+   }
+  },
+  "multiclase_optuna": {
+   "modelo": "base_lgbm@v1",
+   "entrenamiento": {
+    "objetivo": "multiclase",
+    "peso_baja1": 0.4799608847593237,
+    "continua_conservada": 0.15868317700727502
+   },
+   "estudio": "optuna_multiclase",
+   "trial": 17,
+   "rondas": 841,
+   "params": {
+    "objective": "multiclass",
+    "metric": "custom",
+    "boosting_type": "gbdt",
+    "first_metric_only": true,
+    "boost_from_average": true,
+    "num_leaves": 30,
+    "learning_rate": 0.02240004971893682,
+    "min_data_in_leaf": 0,
+    "feature_fraction": 0.49662763735982296,
+    "bagging_fraction": 0.755300301873595,
+    "bagging_freq": 1,
+    "min_gain_to_split": 0.034194240998509186,
+    "verbose": -1,
+    "feature_fraction_bynode": 0.2,
+    "min_sum_hessian_in_leaf": 5.650162234464068,
+    "is_unbalance": false,
+    "max_bin": 31,
+    "feature_pre_filter": false,
+    "num_class": 3
    }
   }
  }
