@@ -25,6 +25,7 @@ Correr: python -m fabrica optuna_multiclase [--trials N] [--rondas-max N]   (los
 """
 import json
 import time
+from pathlib import Path
 
 import lightgbm as lgb
 import numpy as np
@@ -141,3 +142,58 @@ def tiempo_puntuar(modelo: lgb.Booster, X: pd.DataFrame) -> float:
         modelo.predict(X, num_iteration=modelo.best_iteration or None)
         tiempos.append(time.perf_counter() - t0)
     return min(tiempos)
+
+
+ESTUDIO = "optuna_multiclase"
+
+
+def _restriccion(trial: optuna.trial.FrozenTrial) -> tuple[float]:
+    """Para el TPESampler: <= 0 cumple el límite de tiempo, > 0 no."""
+    return (trial.user_attrs["restriccion"],)
+
+
+def buscar(al, datos: dict[int, pd.DataFrame], ref_s: float, tmp: Path, n_trials: int = N_TRIALS,
+           rondas_max: int = RONDAS_MAX) -> optuna.Study:
+    """Corre la búsqueda hasta tener `n_trials` trials terminados, de a uno, y sube el estudio al
+    bucket después de cada uno. Si el bucket ya tiene un estudio, sigue desde ahí.
+
+    Repetible aunque se corte: el sampler se crea de nuevo en cada trial con la semilla
+    config.SEMILLA + cantidad de trials TERMINADOS. TPE solo aprende de los terminados, así que un
+    trial cortado (que queda FAIL, o que ni llega al bucket si el spot mata el proceso) no cambia
+    lo que se propone después: la corrida retomada propone lo mismo que una sin cortes.
+    """
+    tmp.mkdir(parents=True, exist_ok=True)
+    db, remoto = tmp / "estudio.db", CARPETA + "estudio.db"
+    if al.datos.existe(remoto):
+        al.datos.bajar(remoto, db)
+    storage = optuna.storages.RDBStorage(f"sqlite:///{db}")
+    estudio = optuna.create_study(study_name=ESTUDIO, storage=storage, direction="maximize", load_if_exists=True)
+    for t in estudio.get_trials(deepcopy=False, states=[optuna.trial.TrialState.RUNNING]):
+        storage.set_trial_state_values(t._trial_id, optuna.trial.TrialState.FAIL)  # quedó a medias
+    if not estudio.trials:
+        estudio.enqueue_trial(valores_actuales())  # el trial 0: la receta de hoy
+    X_sel = datos[comparar.MES_SELECCION].drop(columns=[config.CLASE])
+
+    def objetivo(trial: optuna.Trial) -> float:
+        receta = receta_del_trial(trial)
+        t0 = time.perf_counter()
+        modelo, mejor, ganancia = entrenar_trial(datos, receta, SEMILLA_BUSQUEDA, rondas_max)
+        segundos = tiempo_puntuar(modelo, X_sel)
+        trial.set_user_attr("best_iter", mejor)
+        trial.set_user_attr("segundos_entrenar", time.perf_counter() - t0)
+        trial.set_user_attr("segundos_puntuar", segundos)
+        trial.set_user_attr("razon_tiempo", segundos / ref_s)
+        trial.set_user_attr("restriccion", segundos / ref_s - LIMITE_TIEMPO)
+        print(f"[optuna] trial {trial.number}: ganancia {ganancia / 1e6:.1f} M, {mejor} rondas, "
+              f"puntuar {segundos / ref_s:.2f}× la referencia", flush=True)
+        return ganancia
+
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    while len(terminados := estudio.get_trials(states=[optuna.trial.TrialState.COMPLETE])) < n_trials:
+        sampler = optuna.samplers.TPESampler(seed=config.SEMILLA + len(terminados), constraints_func=_restriccion)
+        estudio = optuna.load_study(study_name=ESTUDIO, storage=storage, sampler=sampler)
+        try:
+            estudio.optimize(objetivo, n_trials=1)
+        finally:
+            al.datos.subir(db, remoto)  # también si falló: el trial queda FAIL y no se repite
+    return estudio

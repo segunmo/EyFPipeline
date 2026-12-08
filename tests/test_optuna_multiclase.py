@@ -68,3 +68,46 @@ def test_entrenar_trial_corta_temprano_y_es_determinista(datos_chicos):
 def test_tiempo_puntuar_es_positivo(datos_chicos):
     m, _, _ = o.entrenar_trial(datos_chicos, _receta_actual(), config.SEMILLAS_BASE[0], rondas_max=5)
     assert o.tiempo_puntuar(m, datos_chicos[comparar.MES_SELECCION].drop(columns=[config.CLASE])) > 0
+
+
+def _sin_estudio(al):
+    """Borra el estudio guardado: cada test de búsqueda arranca de cero en el mundo compartido."""
+    if al.datos.existe(o.CARPETA + "estudio.db"):
+        al.datos.borrar(o.CARPETA + "estudio.db")
+
+
+def _completos(estudio):
+    return [t for t in estudio.trials if t.state == optuna.trial.TrialState.COMPLETE]
+
+
+def test_busqueda_arranca_por_el_trial_0_y_llega_a_n(mundo_t8, datos_chicos, tmp_path):
+    _sin_estudio(mundo_t8.al)
+    s = o.buscar(mundo_t8.al, datos_chicos, ref_s=1.0, tmp=tmp_path, n_trials=3, rondas_max=5)
+    completos = _completos(s)
+    assert len(completos) == 3 and s.trials[0].params == o.valores_actuales()
+    assert mundo_t8.al.datos.existe(o.CARPETA + "estudio.db")
+    attrs = completos[0].user_attrs
+    assert {"best_iter", "segundos_puntuar", "razon_tiempo", "restriccion", "segundos_entrenar"} <= set(attrs)
+    assert attrs["restriccion"] == pytest.approx(attrs["razon_tiempo"] - o.LIMITE_TIEMPO)
+
+
+def test_retomar_despues_de_un_corte_propone_lo_mismo(mundo_t8, datos_chicos, tmp_path, monkeypatch):
+    """Un corte del spot en el medio: el trial cortado queda FAIL, los terminados no se repiten y
+    los trials que siguen son los mismos que en una corrida sin cortes."""
+    _sin_estudio(mundo_t8.al)
+    entera = o.buscar(mundo_t8.al, datos_chicos, ref_s=1.0, tmp=tmp_path / "a", n_trials=4, rondas_max=5)
+    _sin_estudio(mundo_t8.al)
+    original, llamadas = o.entrenar_trial, []
+
+    def cortar_en_la_segunda(*a, **k):
+        llamadas.append(1)
+        if len(llamadas) == 2:
+            raise RuntimeError("spot")
+        return original(*a, **k)
+    monkeypatch.setattr(o, "entrenar_trial", cortar_en_la_segunda)
+    with pytest.raises(RuntimeError, match="spot"):
+        o.buscar(mundo_t8.al, datos_chicos, ref_s=1.0, tmp=tmp_path / "b", n_trials=4, rondas_max=5)
+    monkeypatch.setattr(o, "entrenar_trial", original)
+    cortada = o.buscar(mundo_t8.al, datos_chicos, ref_s=1.0, tmp=tmp_path / "c", n_trials=4, rondas_max=5)
+    assert any(t.state == optuna.trial.TrialState.FAIL for t in cortada.trials)
+    assert [t.params for t in _completos(cortada)] == [t.params for t in _completos(entera)]
