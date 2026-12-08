@@ -17,9 +17,9 @@
 -->
 <script id="tiempos" type="application/json">
 {
-  "fuente": "corridas/ de make simular 202001–06 en almacenes aparte, con las 3 estrategias de produccion.yaml de ese momento (base_9s, base_1s y br_9s: dos FE) en una MacBook M4; promedio de los 6 meses (features crece ~25 s por mes de historia)",
-  "medido_el": "2026-12-06",
-  "nota": "Tiempos locales (M4). En Cloud Run el base solo dio un job parecido al local (ADR 0020); con los dos FE todavía no se midió en la nube (T6). Las latencias de la nube y los pasos reclamar y cerrar son estimaciones. imputar promedia 202001, que imputa además los 12 meses de 2019 (64 s), con el resto (~7 s).",
+  "fuente": "ledger de make simular-nube 202001–06 en Cloud Run (8 vCPU / 32 GiB), con las 4 estrategias de produccion.yaml (base_9s, base_9s_prop, br_9s y mc_9s: dos FE, tres conjuntos de modelos); promedio de los 6 meses",
+  "medido_el": "2026-12-08",
+  "nota": "Tiempos de Cloud Run. Total por mes (desde la subida) de 9:13 a 12:50 (202005, el peor: 128 s de espera entre la subida y el arranque del job). puntuar suma ~2,5–3 min con los 9 modelos multiclase de mc_9s (ADR 0026). Las latencias de la nube y los pasos reclamar y cerrar son estimaciones.",
   "limites_s": {
     "limite": 900,
     "margen": 720,
@@ -34,17 +34,17 @@
   },
   "pasos_s": {
     "reclamar": 0.2,
-    "validar_entrada": 5.54,
-    "reparar": 0.85,
-    "agregar_historia": 1.15,
-    "reconstruir_clase": 0.49,
-    "imputar": 17.42,
-    "features": 221.54,
-    "drift": 2.4,
-    "puntuar": 121.81,
-    "elegir": 0.31,
-    "madurar": 2.5,
-    "reporte": 0.62,
+    "validar_entrada": 6.89,
+    "reparar": 2.76,
+    "agregar_historia": 2.64,
+    "reconstruir_clase": 2.09,
+    "imputar": 24.66,
+    "features": 212.39,
+    "drift": 3.2,
+    "puntuar": 287.24,
+    "elegir": 0.88,
+    "madurar": 15.14,
+    "reporte": 5.02,
     "cerrar": 0.3
   },
   "pasos_estimados": [
