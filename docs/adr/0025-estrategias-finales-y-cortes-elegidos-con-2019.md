@@ -49,3 +49,5 @@ Implementación:
 - Las decisiones se tomaron con 2019 (Q5). El test real es 2020.
 - Tiempo: el mismo que con tres estrategias, o un poco menos (`base_1s` puntuaba un modelo; `base_9s_prop` no puntúa). El peor mes medido en la nube fue 9:42 (202006); 202009 se estima en ~11 min.
 - Para que la nube use esta configuración hace falta `make imagen` (con OK del alumno).
+
+> Nota (2026-12-07): el ADR 0026 suma `mc_9s` (multiclase) como estrategia alternativa. La campeona y los cortes de este ADR no cambian.

@@ -81,7 +81,8 @@
     "0022": {"archivo": "0022-201911-y-201912-se-puntuan-una-vez-para-el-reporte.md", "titulo": "201911 y 201912 se puntúan una sola vez, aparte, para el reporte", "estado": "Aceptado"},
     "0023": {"archivo": "0023-cada-modelo-declara-su-fe-bayesian-ridge-como-retadora.md", "titulo": "Cada modelo declara su FE; Bayesian Ridge como estrategia retadora", "estado": "Aceptado"},
     "0024": {"archivo": "0024-el-retroactivo-de-la-nube-corre-en-cloud-run.md", "titulo": "make retroactivo-nube corre en el job de Cloud Run", "estado": "Aceptado"},
-    "0025": {"archivo": "0025-estrategias-finales-y-cortes-elegidos-con-2019.md", "titulo": "Estrategias finales y cortes elegidos con 2019", "estado": "Aceptado"}
+    "0025": {"archivo": "0025-estrategias-finales-y-cortes-elegidos-con-2019.md", "titulo": "Estrategias finales y cortes elegidos con 2019", "estado": "Aceptado"},
+    "0026": {"archivo": "0026-multiclase-como-estrategia-alternativa.md", "titulo": "La multiclase (mc_9s) se suma como estrategia alternativa, no como campeona", "estado": "Aceptado"}
   },
   "zonas": [
     {"id": "laptop", "titulo": "Laptop de un integrante", "x": 20, "y": 120, "w": 220, "h": 190, "estilo": "afuera"},
@@ -250,7 +251,7 @@
      "que": "PSI de cada variable contra 201912 (el último mes sembrado) y contra el mes anterior.",
      "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "metricas/drift/foto_mes=<m>/"}], "adr": []},
     {"id": "puntuar", "funcion": "_puntuar", "archivo": "pipeline/estrategias/",
-     "que": "Cada estrategia de `produccion.yaml` puntúa a todos los clientes con las features del FE de sus modelos: `base_9s` (campeona, top 4.500) y `base_9s_prop` (3,5 % de los clientes) con `equipo-v2`, `br_9s` con `bayesian-ridge-v4` (retadora, ADR 0023 y 0025). Las que solo cambian el corte comparten la probabilidad: se puntúa una vez. Cada modelo se baja una vez y se verifica su manifiesto (sha256, `fe_version`, meses de ajuste). Con los 9 modelos de 1.067 árboles del base tarda alrededor de 1 minuto; los 9 de 1.248 de Bayesian Ridge suman otro tanto (estimado).",
+     "que": "Cada estrategia de `produccion.yaml` puntúa a todos los clientes con las features del FE de sus modelos: `base_9s` (campeona, top 4.500) y `base_9s_prop` (3,5 % de los clientes) con `equipo-v2`, `br_9s` con `bayesian-ridge-v4` (retadora, ADR 0023 y 0025) y `mc_9s` (alternativa multiclase, top 4.500, ADR 0026) también con `equipo-v2`: suma P(BAJA_1) + P(BAJA_2) y corrige el submuestreo de los CONTINUA con el factor de su manifiesto. Las que solo cambian el corte comparten la probabilidad: se puntúa una vez. Cada modelo se baja una vez y se verifica su manifiesto (sha256, `fe_version`, meses de ajuste). Con los 9 modelos de 1.067 árboles del base tarda alrededor de 1 minuto; los 9 de 1.248 de Bayesian Ridge suman otro tanto (estimado), y los 9 multiclase (3 árboles por ronda) algo más.",
      "toca": [{"nodo": "modelos", "modo": "lee", "ruta": "catalogo/<id>/<version>/"}, {"nodo": "datos", "modo": "escribe", "ruta": "scores/foto_mes=<m>/estrategia=…/"}], "adr": ["0010", "0019", "0023"]},
     {"id": "elegir", "funcion": "_elegir", "archivo": "pipeline/produccion.py",
      "que": "La campeona de `produccion.yaml` define `probabilidad`, `enviar` y `ranking` en la salida del mes.",

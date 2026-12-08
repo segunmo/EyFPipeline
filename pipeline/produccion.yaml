@@ -1,4 +1,4 @@
-# Estrategias que corre producción cada mes (ADR 0010, 0019, 0023, 0025). Cada una usa el FE de sus
+# Estrategias que corre producción cada mes (ADR 0010, 0019, 0023, 0025, 0026). Cada una usa el FE de sus
 # modelos (lo dice su manifiesto); el mes calcula cada FE una sola vez.
 # La campeona define la salida (churn_<mes>.csv); las demás se comparan en el reporte.
 # Cambiar la campeona, el corte o sumar una estrategia = editar este archivo + make imagen.
@@ -25,3 +25,9 @@ estrategias:
   # gana: +0,7 M en 201910, IC 90 % [−6, +7]). Cuesta ~4 min por mes: si un mes se acerca al
   # límite de 15 min, se saca esta línea (ADR 0025).
   br_9s: {modulo: promedio_lgbm, modelos: [br_lgbm@v1], corte: {tipo: top_n, n: 4500}}
+  # ALTERNATIVA (ADR 0026). El modelo del base entrenado de otra forma (pieza B de T7, idea de la
+  # estrategia ganadora de la primera competencia): tres clases, las BAJA_1 a medio peso y el 20 %
+  # de los CONTINUA. Mismo FE que base_9s (no suma FE al mes). En 2019, en top 4.500: +12,1 M en
+  # 201910 (IC 90 % [+4,4; +19,8]) y −4,6 M en 201909 (IC [−12,1; +3,3]). No es la campeona: se
+  # mide con 2020 en el reporte antes de decidir.
+  mc_9s: {modulo: multiclase_lgbm, modelos: [mc_lgbm@v1], corte: {tipo: top_n, n: 4500}}

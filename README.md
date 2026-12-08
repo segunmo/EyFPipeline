@@ -12,7 +12,7 @@ Repo del equipo para la Segunda Competencia de Data Mining en Economía y Finanz
 ```
 comun/             código compartido: almacenes, meses, clase, features (FE del equipo y FE Bayesian Ridge), catálogo, ganancia
 pipeline/          producción: orquestador del mes, ledger, validar, reparar, estrategias, drift, reporte
-fabrica/           entrenamiento offline (por ahora: publicar el baseline en el catálogo)
+fabrica/           entrenamiento offline: publicar los modelos de experimentos/, comparar candidatos en 2019 y entrenar la multiclase
 docs/adr/          decisiones de arquitectura (leerlas antes de cambiar el pipeline)
 docs/DESVIOS_BASELINE.md  diferencias entre las notas de la cátedra y nuestro baseline (gana el nuestro)
 docs/catedra/      consignas de la cátedra (baseline del colaborativo, pipeline productivo)
@@ -28,7 +28,7 @@ data/              dataset crudo y features (fuera de git)
 
 ## Pipeline productivo: correrlo local
 
-Requisitos: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` y el crudo en `data/competencia_02_crudo.csv.gz`. Los modelos de producción ya vienen en el repo: los del base en `experimentos/base/` (ADR 0019) y los de Bayesian Ridge en `experimentos/bayesian_ridge/` (ADR 0023). Hay que publicar los dos: `produccion.yaml` tiene estrategias de ambos.
+Requisitos: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` y el crudo en `data/competencia_02_crudo.csv.gz`. Los modelos de producción ya vienen en el repo: los del base en `experimentos/base/` (ADR 0019) y los de Bayesian Ridge en `experimentos/bayesian_ridge/` (ADR 0023). Hay que publicar los dos: `produccion.yaml` tiene estrategias de ambos. La alternativa multiclase (`mc_9s`, ADR 0026) no viene en el repo: sus modelos se entrenan con `make entrenar-multiclase` (o, en la nube, con `make entrenar ETAPA=entrenar_multiclase MAQUINA=e2-highmem-16`). Si no se entrenan, los meses fallan en `puntuar`; para probar sin ella, se comenta su línea en `produccion.yaml`.
 
 En orden:
 
@@ -38,6 +38,7 @@ En orden:
 | `make sembrar` | historia 2019 en `work/local/datos` + `work/simulacion/input/202001..06.csv` | ~1 min |
 | `make publicar-base` | los 9 LightGBM de `experimentos/base/` al catálogo (`base_lgbm@v1`), verificando sus sha256 y sus features | segundos |
 | `make publicar-br` | los 9 LightGBM y el imputador de `experimentos/bayesian_ridge/` (`br_lgbm@v1`, la estrategia retadora `br_9s`, ADR 0023) | segundos |
+| `make entrenar-multiclase` | entrena los 9 LightGBM multiclase con 201903–201910 y los publica (`mc_lgbm@v1`, la alternativa `mc_9s`, ADR 0026). Necesita ~32 GB de RAM | ~1 h |
 | `make retroactivo` | puntúa 201911 y 201912 para que el reporte los mida (una vez, antes de `simular` y después de cada `reset`; ADR 0022) | ~3 min por mes |
 | `make simular` | procesa 202001 → 202006 de a uno | 5–7 min por mes (M4, con los dos FE de las estrategias; crece con la historia) |
 | `make estado` | qué meses están `ok`, `fallido` o en curso, y cuánto tardaron | — |
