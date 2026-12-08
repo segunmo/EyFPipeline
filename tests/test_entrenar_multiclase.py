@@ -43,3 +43,29 @@ def test_retoma_desde_los_checkpoints(mundo, monkeypatch):
     monkeypatch.setattr(e.comparar, "entrenar", lambda *a, **k: (llamadas.append(a[2]), original(*a, **k))[1])
     e.entrenar_multiclase(mundo.al, "v1", semillas, rondas=3)
     assert llamadas == [semillas[0], semillas[1], semillas[1]]
+
+
+def test_cada_version_tiene_su_receta():
+    """ADR 0027: v1 es la receta de T7, v2 la de Optuna (T8)."""
+    assert e.RECETAS == {"v1": "multiclase", "v2": "multiclase_optuna"}
+    assert e.VERSION_ACTUAL == "v2"
+
+
+def test_v2_entrena_con_la_receta_de_optuna(mundo, monkeypatch):
+    usadas = []
+    original = e.comparar.entrenar
+    monkeypatch.setattr(e.comparar, "entrenar", lambda meses, receta, *a, **k: (usadas.append(receta), original(meses, receta, *a, **k))[1])
+    m = e.entrenar_multiclase(mundo.al, "v2", config.SEMILLAS_BASE[:1], rondas=3)
+    assert usadas and all(r["params"]["num_leaves"] == 30 for r in usadas)
+    assert m.params["receta"] == "multiclase_optuna" and m.params["continua_conservada"] == pytest.approx(0.1587, abs=1e-4)
+    # Sus checkpoints no se mezclan con los de v1.
+    assert mundo.al.datos.existe(f"{e.CARPETA}multiclase_optuna_seed{config.SEMILLAS_BASE[0]}.txt")
+
+
+def test_sin_argumentos_entrena_la_version_actual(monkeypatch):
+    """Cloud Batch corre la etapa sin argumentos: tiene que entrenar la versión del ADR vigente."""
+    vistas = []
+    monkeypatch.setattr(e, "almacenes_desde_entorno", lambda: None)
+    monkeypatch.setattr(e, "entrenar_multiclase", lambda al, version, *a, **k: vistas.append(version))
+    e.main([])
+    assert vistas == [e.VERSION_ACTUAL]

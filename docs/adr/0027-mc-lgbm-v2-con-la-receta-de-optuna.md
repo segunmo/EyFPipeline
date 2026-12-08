@@ -1,6 +1,6 @@
 # 0027. `mc_9s` pasa a `mc_lgbm@v2`, entrenado con la receta de Optuna (T8)
 
-- Estado: Propuesto
+- Estado: Aceptado (el alumno lo aprobó el 2026-12-08)
 - Fecha: 2026-12-08
 - Decidió: el alumno (pidió el ADR de v2 el 2026-12-08); Claude propone
 - Modifica: ADR 0026 (cambia el modelo de `mc_9s`; su rol de estrategia alternativa y su corte no cambian)

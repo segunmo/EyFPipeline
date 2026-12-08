@@ -151,7 +151,7 @@ flowchart TB
 
 - **2019** entra una sola vez, con `make sembrar-nube`, desde el crudo. **2020 en adelante** entra solo por `input/`. La guarda de meses lo hace cumplir (`comun/meses.py`).
 - Los modelos solo se aceptan si su manifiesto coincide con la imagen: sha256, un `fe_version` que producción sabe calcular y meses de ajuste dentro de 2019 (ADR 0010, 0023).
-- Estrategias hoy (ADR 0025): `base_9s` (campeona, top 4.500) y `base_9s_prop` (los mismos puntajes, corte del 3,5 % de los clientes del mes) con el FE `equipo-v2`, `br_9s` (retadora, top 4.500) con `bayesian-ridge-v4`, y `mc_9s` (alternativa multiclase, top 4.500, ADR 0026) con `equipo-v2` y modelos que entrena la fábrica (`fabrica/entrenar_multiclase.py`). Una estrategia no puede mezclar modelos de FE distintos; las que solo cambian el corte se puntúan una vez.
+- Estrategias hoy (ADR 0025): `base_9s` (campeona, top 4.500) y `base_9s_prop` (los mismos puntajes, corte del 3,5 % de los clientes del mes) con el FE `equipo-v2`, `br_9s` (retadora, top 4.500) con `bayesian-ridge-v4`, y `mc_9s` (alternativa multiclase, top 4.500, ADR 0026) con `equipo-v2` y modelos que entrena la fábrica (`fabrica/entrenar_multiclase.py`; `mc_lgbm@v2`, la receta de Optuna, ADR 0027). Una estrategia no puede mezclar modelos de FE distintos; las que solo cambian el corte se puntúan una vez.
 
 ## 6. Producción y fábrica: dos pipelines, un mismo código
 

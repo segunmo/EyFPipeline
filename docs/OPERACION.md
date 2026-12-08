@@ -41,7 +41,7 @@ Crean, cambian o borran cosas en el proyecto:
 | `make simular-nube` | sube 202001 → 202006 de a uno, espera el `ok` de cada uno y frena en el primero que no termina bien |
 | `make reprocesar-nube MES=202003` | libera el ledger y relanza el job (sin volver a subir el archivo) |
 | `make publicar-br-nube` | publica `br_lgbm@v1` (los 9 LightGBM y el imputador de `experimentos/bayesian_ridge/`, ADR 0023) en el bucket de modelos. Una sola vez; `make levantar` ya lo hace |
-| `make entrenar ETAPA=entrenar_multiclase MAQUINA=e2-highmem-16` | entrena en Cloud Batch los 9 LightGBM multiclase y publica `mc_lgbm@v1` (la alternativa `mc_9s`, ADR 0026). Una sola vez, ~1 h; si el spot corta, retoma desde la última semilla. `make levantar` NO lo hace |
+| `make entrenar ETAPA=entrenar_multiclase MAQUINA=e2-highmem-16` | entrena en Cloud Batch los 9 LightGBM multiclase y publica `mc_lgbm@v2` (la alternativa `mc_9s`, ADR 0026 y 0027; `--version v1` es la receta anterior). Una sola vez, menos de 1 h; si el spot corta, retoma desde la última semilla. `make levantar` NO lo hace |
 | `make reset-nube` | vuelve los datos a 2019 (borra todo lo de 2020, también la historia imputada de 2020; no toca los modelos) |
 | `make destruir` | borra toda la infra menos el bucket de modelos y el estado de Terraform |
 | `make entrenar ETAPA=<etapa>` | un job de Cloud Batch en una VM spot, con la misma imagen |
@@ -60,7 +60,7 @@ Crean, cambian o borran cosas en el proyecto:
 - **Baja el AUC o hay `DRIFT REAL`.** No se toca nada en el momento. El anexo B del reporte dice si conviene evaluar un reentreno.
 - **Hay que cambiar la campeona, el corte o sumar una estrategia.** Se edita `pipeline/produccion.yaml` y se corre `make imagen`. Vale desde el mes siguiente.
 - **Falla `imputar` con "no coincide con el sha256"** o **"no existe en el catálogo" para `br_lgbm@v1`**. Falta publicar el modelo (`make publicar-br-nube`) o el imputador del bucket no es el revisado. Si no hay tiempo de arreglarlo, sacar `br_9s` de `produccion.yaml` y `make imagen`: el base no lo necesita.
-- **Falla `puntuar` con "no existe en el catálogo" para `mc_lgbm@v1`**. Falta entrenar la multiclase (`make entrenar ETAPA=entrenar_multiclase MAQUINA=e2-highmem-16`). Si no hay tiempo, sacar `mc_9s` de `produccion.yaml` y `make imagen`.
+- **Falla `puntuar` con "no existe en el catálogo" para `mc_lgbm@v2`**. Falta entrenar la multiclase (`make entrenar ETAPA=entrenar_multiclase MAQUINA=e2-highmem-16`). Si no hay tiempo, sacar `mc_9s` de `produccion.yaml` y `make imagen`.
 - **Dos corridas dan huellas distintas.** Comparalas dentro de la misma plataforma: la nube (linux/amd64) y una Mac (arm64) difieren un poco en `hist_pendiente`, y eso es esperado (ADR 0021). `metricas/huellas_fe/foto_mes=<m>/<fe>.json` (una por FE) tiene el sha256 de cada columna de las features y dice en cuáles está la diferencia.
 
 En local es lo mismo, con los comandos sin `-nube`.

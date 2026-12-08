@@ -1,6 +1,6 @@
 # 0026. La multiclase (`mc_9s`) se suma como estrategia alternativa, no como campeona
 
-- Estado: Aceptado (el alumno lo pidió el 2026-12-07: "como otra estrategia, no como la ganadora")
+- Estado: Aceptado (el alumno lo pidió el 2026-12-07: "como otra estrategia, no como la ganadora"); el modelo de `mc_9s` lo cambia el ADR 0027 (`mc_lgbm@v2`)
 - Fecha: 2026-12-07
 - Decidió: el alumno; Claude propone
 - Modifica: ADR 0025 (suma una estrategia; la campeona y los cortes no cambian)
