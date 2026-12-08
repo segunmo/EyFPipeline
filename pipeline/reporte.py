@@ -4,15 +4,16 @@ Se regenera ENTERO en cada corrida desde las tablas guardadas, así es idempoten
 el mismo mes dos veces da el mismo reporte. Lo que importa es qué informa y que se lea solo:
 
   1. Resumen: semáforo, tarjetas, todos los meses en una tabla y las alertas con su acción.
-  2. Resultados por estrategia: ganancia y AUC de los meses ya medidos, y su acumulado.
-  3. Calidad de datos: qué variable se rompió, cuándo y qué se hizo.
-  4. Tiempos: cada mes contra el límite de la consigna.
-  Anexo plegado: corte, drift, scores, tiempo por paso y definiciones.
+  2. Resultados por estrategia: los meses ya medidos y cada retadora contra la campeona, con su intervalo.
+  3. Calidad de datos: qué variable se rompió, cuándo y qué hizo cada estrategia con ella.
+  4. Tiempos: cada mes contra el límite de la consigna, y con qué archivo y modelos se procesó.
+  Anexo plegado: corte, drift y reentreno, esperado contra real, tiempo por paso y definiciones.
 
 Se explica en vivo en menos de 15 minutos: las 4 secciones llevan una conclusión y lo mínimo a la
 vista; el resto va plegado.
 
-Las reglas (umbrales, artefactos, alertas) están en reporte_metricas.py; acá solo se dibuja.
+Las reglas (umbrales, artefactos, alertas) están en reporte_metricas.py; acá solo se dibuja. Las tablas que hay que calcular las arma reporte_datos.py.
+Números siempre con coma decimal y punto de miles; en el texto, BAJA+1 y BAJA+2 (en los datos, BAJA_1 y BAJA_2).
 
 La visual es solo CSS, sin JavaScript ni nada que se baje de internet: el menú lateral es
 `position: sticky` con anclas, lo largo va plegado en <details> y los gráficos van como PNG
@@ -28,6 +29,7 @@ import matplotlib
 
 matplotlib.use("Agg")  # sin pantalla: corre igual en la nube
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.ticker import FuncFormatter, LogFormatter, ScalarFormatter  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
@@ -205,8 +207,20 @@ def _celda(valor) -> str:
     if pd.api.types.is_scalar(valor) and pd.isna(valor):
         return "—"
     if isinstance(valor, float):
-        return f"{valor:,.4g}"
+        return _numero(valor)
     return escape(str(valor))
+
+
+def _numero(x: float) -> str:
+    """1234.5 → '1.234,5'; 0.01234 → '0,0123'. Sin ceros de más y con coma decimal: tablas y ejes de los gráficos."""
+    if not np.isfinite(x):
+        return "—"
+    if abs(x) < 1e-9:
+        return "0"
+    # cuatro cifras significativas: un score de 0,0005 también tiene que leerse
+    decimales = max(1, 3 - int(np.floor(np.log10(abs(x)))))
+    texto = f"{x:,.{decimales}f}".rstrip("0").rstrip(".")
+    return texto.replace("-", "−").replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 def _tabla(df: pd.DataFrame, vacia: str = "sin datos", derecha=()) -> str:
@@ -305,6 +319,10 @@ def _color_tiempo(segundos: float, tiempo: Tiempo) -> str:
 # --- Gráficos ----------------------------------------------------------------
 
 def _png(fig) -> str:
+    for ax in fig.axes:
+        for eje in (ax.xaxis, ax.yaxis):  # solo los ejes de números: los de meses ya traen su texto
+            if isinstance(eje.get_major_formatter(), (ScalarFormatter, LogFormatter)):
+                eje.set_major_formatter(FuncFormatter(lambda v, _: _numero(v)))
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=110, bbox_inches="tight")
     plt.close(fig)
@@ -326,13 +344,15 @@ def _referencia(ax, valor, etiqueta, color=TENUE, afuera=False):
             fontsize=7, color=color)
 
 
-def _franja_retroactivos(ax, meses) -> None:
-    """Fondo gris detrás de 201911 y 201912: están en el gráfico para comparar, pero no son producción."""
+def _franja_retroactivos(ax, meses, arriba=False) -> None:
+    """Fondo gris detrás de 201911 y 201912: están en el gráfico para comparar, pero no son producción.
+    `arriba`: la etiqueta va en el borde de arriba (con barras, abajo quedaría tapada)."""
     n = sum(rm.es_retroactivo(m) for m in meses)
     if n:
         ax.axvspan(-0.5, n - 0.5, color="#e4e3de", alpha=0.7, linewidth=0, zorder=0)
         ax.set_xlim(-0.5, len(meses) - 0.5)
-        ax.text(n / 2 - 0.5, 0.02, "retroactivos", transform=ax.get_xaxis_transform(), ha="center", va="bottom",
+        ax.text(n / 2 - 0.5, 0.98 if arriba else 0.02, "retroactivos", transform=ax.get_xaxis_transform(), ha="center",
+                va="top" if arriba else "bottom",
                 fontsize=6, color=TINTA_2)
 
 
@@ -402,7 +422,7 @@ def _suma_meses(nombre: str, g: pd.DataFrame) -> list:
 
 
 def _relativa(meses: pd.DataFrame) -> str:
-    """Ganancia relativa de la campeona por mes, al lado de cuántas BAJA_2 había para captar."""
+    """Ganancia relativa de la campeona por mes, al lado de cuántas BAJA+2 había para captar."""
     g = meses[meses["medido"]]
     if g.empty:
         return ""
@@ -410,7 +430,7 @@ def _relativa(meses: pd.DataFrame) -> str:
     colores = [EJE if r else SERIES[0] for r in g["retroactivo"]]
     fig, axs = plt.subplots(1, 4, figsize=(13, 2.6))
     for ax, columna, titulo, formato in (
-            (axs[0], "bajas_2", "BAJA_2 que había en el mes", _entero),
+            (axs[0], "bajas_2", "BAJA+2 que había en el mes", _entero),
             (axs[1], "captacion", "A cuántas se les envió", _pct),
             (axs[2], "ganancia_relativa_oraculo", "Ganancia: % del oráculo", _pct),
             (axs[3], "ganancia_relativa_optima", "Ganancia: % de la óptima", _pct)):
@@ -424,7 +444,7 @@ def _relativa(meses: pd.DataFrame) -> str:
     fig.tight_layout(w_pad=2)
     return ("<h3>¿Ganó poco porque falló o porque había pocas bajas?</h3>" + _png(fig)
             + _nota("Si la proporción de bajas captadas se mantiene, el modelo no falló: había menos para captar, y los "
-                    "envíos son fijos, así que pesan más. <b>Oráculo</b>: enviarle solo a las BAJA_2 del mes. <b>Óptima</b>: el mejor corte posible con el "
+                    "envíos son fijos, así que pesan más. <b>Oráculo</b>: enviarle solo a las BAJA+2 del mes. <b>Óptima</b>: el mejor corte posible con el "
                     "ranking del modelo. En gris, los retroactivos."))
 
 
@@ -446,7 +466,7 @@ def _resumen(c) -> str:
                  detalle=f"producción, {len(medidos)} meses medidos ({int(medidos['foto_mes'].iloc[0])}–"
                          f"{int(u['foto_mes'])})"),
             dict(etiqueta=f"Último medido: {int(u['foto_mes'])}", valor=rm._millones(u["ganancia_real"]),
-                 detalle=f"{_pct(u['ganancia_relativa_optima'])} de la óptima, con {_entero(u['bajas_2'])} BAJA_2")]
+                 detalle=f"{_pct(u['ganancia_relativa_optima'])} de la óptima, con {_entero(u['bajas_2'])} BAJA+2")]
     else:
         tarjetas.append(dict(etiqueta="Ganancia acumulada", valor="—", detalle=SIN_CLASE))
     e = c["esperado"]
@@ -467,10 +487,10 @@ def _resumen(c) -> str:
         "Ganancia": _html_col(rm._millones(f.ganancia_real) if f.medido
                               else f"<span class='espera'>se mide al cargar {f.se_mide_con}</span>"
                               for f in meses.itertuples(index=False)),
-        "BAJA_2 del mes": meses["bajas_2"].map(_entero),
+        "BAJA+2 del mes": meses["bajas_2"].map(_entero),
         "% del oráculo": meses["ganancia_relativa_oraculo"].map(_pct),
         "% de la óptima": meses["ganancia_relativa_optima"].map(_pct),
-        "AUC BAJA_2": meses["auc_baja2"].map(_dec),
+        "AUC BAJA+2": meses["auc_baja2"].map(_dec),
         "Var. rotas": meses["rotas"].map(_entero),
         "Tiempo": ["—" if pd.isna(s) else rm._mmss(s) for s in meses["segundos"]],
         "Estado": _html_col(_estado_mes(c, f) for f in meses.itertuples(index=False))})
@@ -486,8 +506,8 @@ def _resumen(c) -> str:
     nota = _nota("201911 y 201912 son <b>retroactivos</b>: no hubo campaña y caen en 2019, el año con el que se "
                  "definieron los modelos y los cortes. Van aparte y no se suman.") if meses["retroactivo"].any() else ""
     return (hero + _kpis(tarjetas) + f"<h3>Todos los meses, campeona {escape(c['campeona'])}</h3>"
-            + _tabla(vista, derecha=("Envíos", "Ganancia", "BAJA_2 del mes", "% del oráculo", "% de la óptima",
-                                     "AUC BAJA_2", "Var. rotas", "Tiempo"))
+            + _tabla(vista, derecha=("Envíos", "Ganancia", "BAJA+2 del mes", "% del oráculo", "% de la óptima",
+                                     "AUC BAJA+2", "Var. rotas", "Tiempo"))
             + nota + _relativa(meses)
             + "<h3>Alertas abiertas y qué hacer</h3>" + _alertas_html(abiertas, "Ninguna alerta")
             + (_plegable(f"Alertas de meses anteriores ({len(anteriores)})", _alertas_html(anteriores, "Ninguna"))
@@ -497,7 +517,7 @@ def _resumen(c) -> str:
 def _vista_campania(df: pd.DataFrame) -> pd.DataFrame:
     """Las columnas de una campaña, con nombres y formatos para leer (por mes o acumulado)."""
     return pd.DataFrame({
-        "Envíos": df["envios"].map(_entero), "BAJA_2": df["bajas_2"].map(_entero),
+        "Envíos": df["envios"].map(_entero), "BAJA+2": df["bajas_2"].map(_entero),
         "Aciertos": df["aciertos"].map(_entero),
         "Precisión": df["precision"].map(_pct), "Bajas captadas": df["captacion"].map(_pct),
         "Lift": df["lift"].map(lambda x: _dec(x, 1)), "Ganancia": df["ganancia_real"].map(rm._millones),
@@ -549,11 +569,6 @@ def _diferencias(c) -> str:
     return html + _plegable("Diferencias mes por mes", _tabla(vista, derecha=tuple(vista.columns[2:])))
 
 
-def _numero(x) -> str:
-    """Un valor de cualquier escala: 3 → '3'; 1234.5 → '1.234'."""
-    return "—" if pd.isna(x) else rm._entero(round(x))
-
-
 def _perfil(c) -> str:
     """Para marketing: en qué se diferencian los clientes a los que se les envía (los dos últimos meses)."""
     t = c["perfil_enviados"]
@@ -565,8 +580,8 @@ def _perfil(c) -> str:
     vista = {"Mediana por cliente": [PERFIL.get(v, v) for v in variables]}
     for m in reversed(meses):
         g = t[t["foto_mes"] == m].set_index("variable").reindex(variables)
-        vista[f"{m}: enviados"] = [_numero(x) for x in g["enviados"]]
-        vista[f"{m}: resto"] = [_numero(x) for x in g["resto"]]
+        vista[f"{m}: enviados"] = [_entero(round(x)) if pd.notna(x) else "—" for x in g["enviados"]]
+        vista[f"{m}: resto"] = [_entero(round(x)) if pd.notna(x) else "—" for x in g["resto"]]
     vista = pd.DataFrame(vista)
     nota = _nota(f"«Resto» es toda la cartera a la que no se le envió. La mediana es el cliente del medio. Un guion: la "
                  f"variable llegó rota ese mes. Estrategia {escape(c['campeona'])}.")
@@ -593,17 +608,17 @@ def _resultados(c) -> str:
     auc = "auc_baja2" if datos["auc_baja2"].notna().any() else "auc"
     # Eje desde 0,90 (o menos): con el automático, una diferencia de 0,005 parece un abismo
     paneles.append(dict(df=datos, x="foto_mes", y=auc, serie="estrategia", campeona=campeona,
-                        titulo="AUC por mes (BAJA_2)" if auc == "auc_baja2" else "AUC por mes (BAJA_1 y BAJA_2)",
+                        titulo="AUC por mes (BAJA+2)" if auc == "auc_baja2" else "AUC por mes (BAJA+1 y BAJA+2)",
                         limites=(min(0.90, float(datos[auc].min()) - 0.01), 1.0)))
     curvas = _paneles(paneles)
-    derecha = ("Meses", "Envíos", "BAJA_2", "Aciertos", "Precisión", "Bajas captadas", "Lift", "Ganancia",
-               "% del oráculo", "% de la óptima", "Prevalencia", "Ganancia por envío", "AUC BAJA_2",
-               "AUC BAJA_1 y BAJA_2")
+    derecha = ("Meses", "Envíos", "BAJA+2", "Aciertos", "Precisión", "Bajas captadas", "Lift", "Ganancia",
+               "% del oráculo", "% de la óptima", "Prevalencia", "Ganancia por envío", "AUC BAJA+2",
+               "AUC BAJA+1 y BAJA+2")
     if len(comparacion):
         vista = _vista_campania(comparacion)
         vista.insert(0, "Estrategia", _html_col(_nombre_estrategia(e, campeona) for e in comparacion["estrategia"]))
         vista.insert(1, "Meses", comparacion["meses"].astype(str))
-        vista["AUC BAJA_2"] = comparacion["auc_baja2"].map(_dec)
+        vista["AUC BAJA+2"] = comparacion["auc_baja2"].map(_dec)
         html += "<h3>Acumulado por estrategia, solo producción</h3>" + _tabla(vista, derecha=derecha)
     por_mes = rm.metricas_campania(maduras.sort_values(["foto_mes", "estrategia"]).reset_index(drop=True))
     vista = _vista_campania(por_mes)
@@ -611,8 +626,8 @@ def _resultados(c) -> str:
     vista.insert(1, "Estrategia", por_mes["estrategia"])
     vista["Prevalencia"] = [_pct2(x) for x in por_mes["prevalencia"]]
     vista["Ganancia por envío"] = por_mes["ganancia_por_envio"].map(_entero)
-    vista["AUC BAJA_2"] = por_mes["auc_baja2"].map(_dec)
-    vista["AUC BAJA_1 y BAJA_2"] = por_mes["auc"].map(_dec)
+    vista["AUC BAJA+2"] = por_mes["auc_baja2"].map(_dec)
+    vista["AUC BAJA+1 y BAJA+2"] = por_mes["auc"].map(_dec)
     vista["Mes"] = [f"{m} (retroactivo)" if r else str(m) for m, r in zip(por_mes["foto_mes"], por_mes["retroactivo"])]
     return (html + _perfil(c) + _plegable("Gráficos: ganancia, acumulada y AUC", curvas)
             + _plegable("Detalle mes por mes y estrategia", _tabla(vista, derecha=derecha)))
@@ -758,7 +773,9 @@ def _datos(c) -> str:
     if len(reparaciones):
         columnas = [x for x in ["foto_mes", "columna", "tipo", "detalle", "regla"] if x in reparaciones.columns]
         html += _plegable(f"Registro completo ({len(reparaciones)} variables tratadas)",
-                          _tabla(reparaciones[columnas].assign(foto_mes=reparaciones["foto_mes"].astype(str))))
+                          _tabla(reparaciones[columnas].assign(foto_mes=reparaciones["foto_mes"].astype(str)).rename(
+                              columns={"foto_mes": "Mes", "columna": "Variable", "tipo": "Qué llegó",
+                                       "detalle": "Detalle", "regla": "Regla aplicada"})))
     return html
 
 
@@ -888,7 +905,7 @@ def _drift(c) -> str:
                       "son indirectas: tienen que encenderse juntas. Los meses con muchas variables rotas no cuentan.")
     if d.empty:
         return html + _vacio("sin datos")
-    html += _nota(f"El PSI mide cuánto cambió la distribución de una variable; más de {rm.PSI_ALTO} es un cambio "
+    html += _nota(f"El PSI mide cuánto cambió la distribución de una variable; más de {_dec(rm.PSI_ALTO, 2)} es un cambio "
                   f"fuerte. Se compara con {'los meses de ajuste del modelo' if 'ajuste' in set(d['contra']) else '201912'} "
                   f"y con el mes anterior. No están las variables reparadas (cambió el dato, no los clientes) ni las fechas "
                   f"de las tarjetas (cambian con el calendario). Van primero las que más importan: <b>prioridad</b> = PSI × "
@@ -902,7 +919,7 @@ def _drift(c) -> str:
             html += _grafico(base[base["variable"].isin(criticas)], "foto_mes", "psi", "variable",
                              f"PSI de las {len(criticas)} variables con más prioridad, contra "
                              f"{'los meses de ajuste' if (base['contra'] == 'ajuste').any() else '201912'} (escala log)",
-                             {f"PSI {rm.PSI_ALTO}": rm.PSI_ALTO}, log=True, ancho=9)
+                             {f"PSI {_dec(rm.PSI_ALTO, 2)}": rm.PSI_ALTO}, log=True, ancho=9)
         # una fila por variable y mes, con sus dos comparaciones
         t = real.pivot_table(index=["foto_mes", "variable"], columns="contra", values="psi", aggfunc="max")
         t = t.join(real.groupby(["foto_mes", "variable"])[[orden, "importancia"]].max()
@@ -935,8 +952,8 @@ def _esperado(c) -> str:
     if len(medidos):
         u = medidos.iloc[-1]
         html += _nota(f"En {int(u['foto_mes'])}, <b>{escape(campeona)}</b> esperaba {_entero(u['bajas_esperadas'])} bajas "
-                      f"(BAJA_1 o BAJA_2) en toda la cartera y hubo {_entero(u['bajas_reales'])}.", "lectura")
-    html += _nota("La probabilidad del modelo es de <b>BAJA_1 o BAJA_2</b>, no solo de BAJA_2, la única que paga. Por eso la "
+                      f"(BAJA+1 o BAJA+2) en toda la cartera y hubo {_entero(u['bajas_reales'])}.", "lectura")
+    html += _nota("La probabilidad del modelo es de <b>BAJA+1 o BAJA+2</b>, no solo de BAJA+2, la única que paga. Por eso la "
                   "ganancia esperada queda siempre muy arriba de la real: no es un pronóstico de plata, sirve para comparar "
                   "un mes con otro apenas se puntúa.")
     if len(g):
@@ -944,11 +961,11 @@ def _esperado(c) -> str:
         fig, ax = plt.subplots(figsize=(8, 2.8))
         ax.bar(x - 0.2, g["bajas_esperadas"], width=0.38, color=SERIES[0], label="esperadas")
         ax.bar(x + 0.2, g["bajas_reales"].astype(float), width=0.38, color=SERIES[1], label="reales")
-        _franja_retroactivos(ax, list(g["foto_mes"]))
+        _franja_retroactivos(ax, list(g["foto_mes"]), arriba=True)
         ax.set_xticks(x, [str(m) for m in g["foto_mes"]], rotation=45)
-        ax.set_title(f"Bajas (BAJA_1 o BAJA_2) de toda la cartera, {campeona}")
-        ax.margins(y=0.2)
-        ax.legend(loc="upper left", ncols=2)
+        ax.set_title(f"Bajas (BAJA+1 o BAJA+2) de toda la cartera, {campeona}")
+        ax.margins(y=0.25)
+        ax.legend(loc="upper right", ncols=2)
         html += _png(fig)
     e = e.sort_values(["foto_mes", "estrategia"])
     psi = {(f.foto_mes, f.estrategia): f for f in c["psi_score"].itertuples(index=False)}
@@ -959,7 +976,7 @@ def _esperado(c) -> str:
         "Desvío": e["desvio_bajas"].map(lambda v: "—" if pd.isna(v) else rm._signo(v)),
         "Esperadas en los enviados": e["bajas_esperadas_enviados"].map(_entero),
         "Reales en los enviados": e["bajas_reales_enviados"].map(_entero),
-        "de esas, BAJA_2": e["bajas_2_enviados"].map(_entero),
+        "de esas, BAJA+2": e["bajas_2_enviados"].map(_entero),
         "Ganancia esperada": e["ganancia_esperada"].map(rm._millones),
         "Ganancia real": ["—" if pd.isna(v) else rm._millones(v) for v in e["ganancia_real"]],
         "PSI del score, mes anterior": [_dec(getattr(psi.get(k), "psi_mes_anterior", np.nan)) for k in claves],
@@ -981,8 +998,10 @@ def _scores(c) -> str:
         jac["par"] = jac["estrategia_a"] + " vs " + jac["estrategia_b"]
         html += ("<h3>¿Las estrategias eligen a los mismos clientes? (Jaccard)</h3>"
                  + _grilla(_grafico(jac, "foto_mes", "jaccard_top", "par", "Clientes enviados en común",
-                                    {f"redundantes ≥ {rm.JACCARD_REDUNDANTE}": rm.JACCARD_REDUNDANTE}, ancho=6),
-                           _tabla(jac.drop(columns="par").assign(foto_mes=jac["foto_mes"].astype(str)))))
+                                    {f"redundantes ≥ {_numero(rm.JACCARD_REDUNDANTE)}": rm.JACCARD_REDUNDANTE}, ancho=6),
+                           _tabla(pd.DataFrame({"Mes": jac["foto_mes"].astype(str), "Estrategias": jac["par"],
+                                                "En común": jac["jaccard_top"].map(_pct), "Lectura": jac["lectura"]}),
+                                  derecha=("En común",))))
     return html
 
 
@@ -991,35 +1010,44 @@ def _pasos(c) -> str:
     pasos = corridas[corridas["paso"] != "total"]
     if pasos.empty:
         return _vacio("sin datos")
-    html = _tabla(pasos.pivot_table(index="foto_mes", columns="paso", values="segundos", aggfunc="last").reset_index())
+    piv = pasos.pivot_table(index="foto_mes", columns="paso", values="segundos", aggfunc="last")
+    piv = piv.map(lambda v: _dec(v, 1)).reset_index()
+    html = _tabla(piv.assign(foto_mes=piv["foto_mes"].astype(str)).rename(columns={"foto_mes": "Mes"}),
+                  derecha=tuple(x for x in piv.columns if x != "foto_mes"))
     tendencia = rm.tendencia_pasos(corridas, tiempo.limite_s)
     if len(tendencia):
         html += ("<h3>Tendencia por paso</h3>"
-                 + _nota("<b>meses_hasta_limite</b>: si solo ese paso siguiera creciendo así, en cuántos meses se "
-                         "comería el tiempo que queda hasta el límite (0: el total ya lo superó; inf: no crece).")
-                 + _tabla(tendencia))
+                 + _nota("<b>Meses hasta el límite</b>: si solo ese paso siguiera creciendo así, en cuántos meses se "
+                         "comería el tiempo que queda hasta el límite (0: el total ya lo superó).")
+                 + _tabla(pd.DataFrame({
+                     "Paso": tendencia["paso"], "Último mes (s)": tendencia["ultimo_s"].map(lambda v: _dec(v, 1)),
+                     "Crece por mes (s)": tendencia["pendiente_s_mes"].map(lambda v: _dec(v, 1)),
+                     "Meses hasta el límite": ["no crece" if np.isinf(v) else _dec(v, 1)
+                                               for v in tendencia["meses_hasta_limite"]]}),
+                     derecha=("Último mes (s)", "Crece por mes (s)", "Meses hasta el límite")))
     return html + _nota("En segundos. El paso <code>reporte</code> del último mes no figura: se mide después de armar "
                         "este reporte.")
 
 
 def _definiciones(c) -> str:
     filas = [
-        ("BAJA_2", "el cliente está el mes que viene y al otro ya no. Es a quien hay que retener"),
+        ("BAJA+2", "el cliente está el mes que viene y al otro ya no. Es a quien hay que retener"),
+        ("BAJA+1", "el cliente ya no está el mes que viene: se fue antes de poder retenerlo"),
         ("Cuándo se mide", "la clase de un mes se conoce dos meses después: 202005 se mide al cargar 202007"),
-        ("Ganancia", f"+{_entero(config.GANANCIA_ACIERTO)} por cada envío a un BAJA_2 y "
+        ("Ganancia", f"+{_entero(config.GANANCIA_ACIERTO)} por cada envío a un BAJA+2 y "
                      f"−{_entero(config.COSTO_ESTIMULO)} por cada envío a otro cliente"),
-        ("Precisión", "de los enviados, qué parte eran BAJA_2"),
-        ("Bajas captadas", "de todos los BAJA_2 del mes, a qué parte se le envió"),
+        ("Precisión", "de los enviados, qué parte eran BAJA+2"),
+        ("Bajas captadas", "de todos los BAJA+2 del mes, a qué parte se le envió"),
         ("Lift", "cuántas veces mejor que enviarle a la misma cantidad de clientes elegidos al azar"),
-        ("BAJA_2 del mes y prevalencia", "cuántas había para captar, y qué parte de los clientes eran"),
-        ("% del oráculo", "ganancia / (BAJA_2 del mes × " + _entero(config.GANANCIA_ACIERTO) + "): contra enviarles solo "
+        ("BAJA+2 del mes y prevalencia", "cuántas había para captar, y qué parte de los clientes eran"),
+        ("% del oráculo", "ganancia / (BAJA+2 del mes × " + _entero(config.GANANCIA_ACIERTO) + "): contra enviarles solo "
                           "a ellas. Permite comparar meses con muchas y con pocas bajas"),
         ("% de la óptima", "ganancia / la máxima que daba el ranking de esa estrategia con el mejor corte"),
-        ("AUC BAJA_2", "qué tan bien ordena el modelo a las BAJA_2, las que paga la campaña, sin importar el corte "
+        ("AUC BAJA+2", "qué tan bien ordena el modelo a las BAJA+2, las que paga la campaña, sin importar el corte "
                        "(1 es perfecto; 0,5 es azar). Es la principal"),
-        ("AUC BAJA_1 y BAJA_2", "la misma medida con los positivos del entrenamiento. Es secundaria: suele dar más alta"),
-        ("Bajas esperadas", "la suma de las probabilidades del modelo. Cuenta BAJA_1 y BAJA_2: se compara con las dos"),
-        ("Ganancia esperada", "la que daría si cada baja esperada entre los enviados fuera BAJA_2. Siempre queda arriba de "
+        ("AUC BAJA+1 y BAJA+2", "la misma medida con los positivos del entrenamiento. Es secundaria: suele dar más alta"),
+        ("Bajas esperadas", "la suma de las probabilidades del modelo. Cuenta BAJA+1 y BAJA+2: se compara con las dos"),
+        ("Ganancia esperada", "la que daría si cada baja esperada entre los enviados fuera BAJA+2. Siempre queda arriba de "
                               "la real; sirve para comparar meses antes de tener la clase"),
         ("PSI", "cuánto cambió una distribución entre dos momentos: menos de 0,1 es estable y más de "
                 f"{_dec(rm.PSI_ALTO, 2)}, un cambio fuerte"),
@@ -1030,12 +1058,20 @@ def _definiciones(c) -> str:
                                        f"{rm._porcentaje(rm.BOOTSTRAP_CONFIANZA, 0)} de las veces. No incluye el azar de "
                                        f"entrenar otro modelo"),
         ("Envíos en común (Jaccard)", "clientes que eligen las dos estrategias / clientes que elige al menos una"),
+        *((f"Variable rota: {ETIQUETA_TRATAMIENTO[t]}", f"la estrategia {texto}")
+          for t, texto in rm.TRATAMIENTOS.items()),
+        ("Posible rotura parcial", "una variable que cambió fuerte el mismo mes en que otras de su familia llegaron rotas. "
+                                   "Solo se avisa: el dato no se toca"),
+        ("Arrastre", "features de un mes sano que usan valores de un mes roto anterior (lags, deltas e históricos)"),
         ("Campeona", "la estrategia que define output/churn_<mes>.csv. Las demás corren en paralelo para comparar"),
         ("Retroactivo", "201911 y 201912: los modelos no los vieron y se puntuaron aparte, para tener más meses "
                         "medidos. No hubo envíos reales, ni tiempo, ni reparaciones")]
     html = _tabla(pd.DataFrame(filas, columns=["Término", "Qué es"]))
     if "modulo" in c["estrategias"].columns:
-        html += "<h3>Estrategias activas (produccion.yaml)</h3>" + _tabla(c["estrategias"])
+        html += "<h3>Estrategias activas (produccion.yaml)</h3>" + _tabla(
+            c["estrategias"].assign(corte=c["estrategias"]["corte"].map(rm.corte_legible)).rename(columns={
+                "estrategia": "Estrategia", "campeona": "¿Campeona?", "modulo": "Módulo", "modelos": "Modelos",
+                "parametros": "Parámetros", "corte": "A quiénes les envía"}))
     return html
 
 

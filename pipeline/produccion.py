@@ -44,6 +44,7 @@ from pipeline.madurar import metricas_y_curvas
 from pipeline.reparar import reparar
 from pipeline.reporte import generar_reporte
 from pipeline.reporte_datos import tablas_del_reporte
+from pipeline.reporte_metricas import corte_legible
 from pipeline.validar import leer_entrada, validar_entrada
 
 MES_REFERENCIA_DRIFT = 201912  # el último mes de la historia sembrada (2019)
@@ -323,8 +324,8 @@ def _tabla_estrategias(cfg: ConfigProduccion) -> pd.DataFrame:
 
 def _avisos(cfg: ConfigProduccion) -> list[str]:
     """Decisiones pendientes que el reporte tiene que mostrar (un corte marcado `provisorio`)."""
-    return [f"Corte PROVISORIO en {e.id} ({describir(e.corte)}): falta definir el "
-            f"corte de envíos (Q3 de TASKS.md), antes de mirar 2020." for e in cfg.estrategias.values()
+    return [f"Corte PROVISORIO en {e.id} ({corte_legible(describir(e.corte))}): falta decidir a cuántos clientes se "
+            f"les envía. Se decide con los meses de 2019, sin mirar los resultados de 2020." for e in cfg.estrategias.values()
             if e.corte.get("provisorio")]
 
 

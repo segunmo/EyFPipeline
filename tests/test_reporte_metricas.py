@@ -303,7 +303,7 @@ def test_reporte_completo_marca_el_mes_roto(tmp_path):
     assert "se mide al cargar 202008" in html    # 202006 todavía no tiene clase
     assert "&lt;b&gt;" not in html and "&lt;span" not in html  # ninguna celda de HTML sale escapada
     assert "20 variables" in html                # las 20 rotas iguales comparten una fila
-    assert "cae 7.0 puntos" in html
+    assert "cae 7,0 puntos" in html
     assert "Pérdida por el corte" in html
     assert (tmp_path / "alertas.csv").exists()
     assert "1:40 de 15:00" in html  # el presupuesto llega de produccion.yaml (ADR 0018)
@@ -315,3 +315,11 @@ def test_toda_alerta_dice_que_hacer():
     a = rm.alertas(corridas, reparaciones, rm.marcar_recurrentes(rm.marcar_artefactos(drift, reparaciones)),
                    scores.replace({"s": "a"}), _maduras([1e6], [1e6]), "a", TIEMPO)
     assert {"tiempo", "calidad_datos", "corte"} <= set(a["tipo"]) and a["accion"].notna().all()
+
+
+def test_los_numeros_van_con_coma_decimal_y_punto_de_miles():
+    from pipeline.reporte import _numero
+    assert [_numero(x) for x in (0, 1, 0.9, 0.935, 0.0005, -12.5, 4500, 1234567.0, float("inf"))] == [
+        "0", "1", "0,9", "0,935", "0,0005", "−12,5", "4.500", "1.234.567", "—"]
+    assert rm.corte_legible("top_n 4500") == "los 4.500 de mayor probabilidad"
+    assert rm.corte_legible("proporcion 3.5%") == "el 3,5% de mayor probabilidad"

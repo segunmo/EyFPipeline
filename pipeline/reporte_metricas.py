@@ -87,7 +87,7 @@ def _millones_signo(x: float) -> str:
 
 def _entero(x) -> str:
     """4500 → '4.500'."""
-    return f"{int(x):,}".replace(",", ".")
+    return f"{int(x):,}".replace(",", ".").replace("-", "−")
 
 
 def _porcentaje(x: float, decimales: int = 1) -> str:
@@ -101,8 +101,18 @@ def _decimal(x: float, decimales: int = 2) -> str:
 
 
 def _signo(x: float) -> str:
-    """0.012 → '+1,2%'."""
-    return f"{x:+.1%}".replace(".", ",")
+    """0.012 → '+1,2%'; -0.012 → '−1,2%'."""
+    return f"{x:+.1%}".replace(".", ",").replace("-", "−")
+
+
+def corte_legible(corte: str) -> str:
+    """'top_n 4500' → 'los 4.500 de mayor probabilidad'; 'proporcion 3.5%' → 'el 3,5% de mayor probabilidad'."""
+    tipo, _, valor = str(corte).partition(" ")
+    if tipo == "top_n" and valor.isdigit():
+        return f"los {_entero(int(valor))} de mayor probabilidad"
+    if tipo == "proporcion":
+        return f"el {valor.replace('.', ',')} de mayor probabilidad"
+    return str(corte)
 
 
 def _mmss(segundos: float) -> str:
@@ -384,10 +394,10 @@ def lectura_jaccard(solapamiento: pd.DataFrame) -> pd.DataFrame:
     t["cambio"] = t.groupby(["estrategia_a", "estrategia_b"])["jaccard_top"].diff()
     lecturas = []
     for j, cambio in zip(t["jaccard_top"], t["cambio"]):
-        texto = (f"redundantes: comparten {j:.0%} de los enviados" if j >= JACCARD_REDUNDANTE
-                 else f"comparten {j:.0%} de los enviados")
+        texto = (f"redundantes: comparten {_porcentaje(j, 0)} de los enviados" if j >= JACCARD_REDUNDANTE
+                 else f"comparten {_porcentaje(j, 0)} de los enviados")
         if pd.notna(cambio) and cambio <= -CAIDA_JACCARD:
-            texto += f"; cae {-cambio * 100:.1f} puntos contra el mes anterior"
+            texto += f"; cae {_decimal(-cambio * 100, 1)} puntos contra el mes anterior"
         lecturas.append(texto)
     t["lectura"] = lecturas
     return t.drop(columns="cambio").sort_values(["foto_mes", "estrategia_a"]).reset_index(drop=True)
@@ -693,7 +703,7 @@ def alertas(corridas: pd.DataFrame, reparaciones: pd.DataFrame, drift_marcado: p
             # Las tres señales juntas: el problema está en el archivo, no en el modelo.
             alerta(mes, "rojo", "calidad_datos", "CALIDAD DE DATOS",
                    f"{r} columnas reparadas, {a} variables con PSI que es artefacto de la reparación y "
-                   f"p50 del score {salto:.1f}× lo habitual: es un problema de datos, no drift del modelo. "
+                   f"p50 del score {_decimal(salto, 1)}× lo habitual: es un problema de datos, no drift del modelo. "
                    f"Los envíos de este mes son poco confiables.")
         else:
             if r >= AVALANCHA_REPARACIONES:
@@ -702,7 +712,7 @@ def alertas(corridas: pd.DataFrame, reparaciones: pd.DataFrame, drift_marcado: p
                 alerta(mes, "amarillo", "reparaciones", f"{r} REPARACIONES", f"{r} columnas reparadas")
             if hay_salto:
                 alerta(mes, "amarillo", "score", "SALTO DE SCORE",
-                       f"p50 del score de {campeona} {salto:.2f}× la mediana de los meses anteriores")
+                       f"p50 del score de {campeona} {_decimal(salto)}× la mediana de los meses anteriores")
         d = drift_marcado[(drift_marcado["foto_mes"] == mes) & ~drift_marcado["artefacto"]
                           & (drift_marcado["psi"] > PSI_ALTO)]
         if "importancia" in d.columns:  # las que casi no pesan en el modelo quedan en la tabla, sin alerta
@@ -741,7 +751,7 @@ def alertas(corridas: pd.DataFrame, reparaciones: pd.DataFrame, drift_marcado: p
                 alerta(f["foto_mes"], "amarillo", "corte", "PÉRDIDA POR CORTE",
                        f"se enviaron {_entero(f['envios'])} con óptimo en {_entero(f['envios_optimo'])} "
                        f"({f['lectura']}): "
-                       f"se perdieron {_millones(f['gap_ganancia'])}, el {f['gap_pct']:.0%} de la ganancia óptima")
+                       f"se perdieron {_millones(f['gap_ganancia'])}, el {_porcentaje(f['gap_pct'], 0)} de la ganancia óptima")
     t = pd.DataFrame(filas, columns=COLUMNAS_ALERTAS)
     t["accion"] = t["tipo"].map(ACCIONES)
     t["_orden"] = t["nivel"].map(NIVELES)
