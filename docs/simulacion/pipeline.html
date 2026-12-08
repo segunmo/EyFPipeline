@@ -81,7 +81,8 @@
     "0022": {"archivo": "0022-201911-y-201912-se-puntuan-una-vez-para-el-reporte.md", "titulo": "201911 y 201912 se puntúan una sola vez, aparte, para el reporte", "estado": "Aceptado"},
     "0023": {"archivo": "0023-cada-modelo-declara-su-fe-bayesian-ridge-como-retadora.md", "titulo": "Cada modelo declara su FE; Bayesian Ridge como estrategia retadora", "estado": "Aceptado"},
     "0024": {"archivo": "0024-el-retroactivo-de-la-nube-corre-en-cloud-run.md", "titulo": "make retroactivo-nube corre en el job de Cloud Run", "estado": "Aceptado"},
-    "0025": {"archivo": "0025-estrategias-finales-y-cortes-elegidos-con-2019.md", "titulo": "Estrategias finales y cortes elegidos con 2019", "estado": "Aceptado"}
+    "0025": {"archivo": "0025-estrategias-finales-y-cortes-elegidos-con-2019.md", "titulo": "Estrategias finales y cortes elegidos con 2019", "estado": "Aceptado"},
+    "0026": {"archivo": "0026-reglas-de-lectura-del-reporte.md", "titulo": "Reglas de lectura del reporte", "estado": "Propuesto"}
   },
   "zonas": [
     {"id": "laptop", "titulo": "Laptop de un integrante", "x": 20, "y": 120, "w": 220, "h": 190, "estilo": "afuera"},
@@ -260,7 +261,7 @@
      "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "metricas/maduras.parquet"}], "adr": []},
     {"id": "reporte", "funcion": "_reporte", "archivo": "pipeline/reporte.py",
      "que": "Regenera desde cero el HTML y los CSV del reporte, con todos los meses.",
-     "toca": [{"nodo": "salidas", "modo": "escribe", "ruta": "reporte/index.html + *.csv"}], "adr": ["0014"]},
+     "toca": [{"nodo": "salidas", "modo": "escribe", "ruta": "reporte/index.html + *.csv"}], "adr": ["0014", "0026"]},
     {"id": "cerrar", "funcion": "ledger.marcar(…, \"ok\")", "archivo": "pipeline/ledger.py",
      "que": "Marca el ledger `ok` con los tiempos y guarda la corrida en `corridas/`. Como `reclamar`, lo hace `procesar_mes` fuera de `PASOS`.",
      "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "ledger/<m>.json + corridas/<m>/"}], "adr": ["0004", "0018"]}

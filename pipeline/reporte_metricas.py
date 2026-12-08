@@ -87,7 +87,7 @@ def _millones_signo(x: float) -> str:
 
 def _entero(x) -> str:
     """4500 → '4.500'."""
-    return f"{int(x):,}".replace(",", ".").replace("-", "−")
+    return f"{round(x):,}".replace(",", ".").replace("-", "−")
 
 
 def _porcentaje(x: float, decimales: int = 1) -> str:
