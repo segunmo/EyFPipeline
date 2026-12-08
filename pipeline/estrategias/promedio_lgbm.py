@@ -17,8 +17,9 @@ def _archivos_por_semilla(rutas: dict) -> dict[int, object]:
     return {int(m.group(1)): ruta for nombre, ruta in rutas.items() if (m := _SEMILLA.search(nombre))}
 
 
-def puntuar(features: pd.DataFrame, artefactos: dict, params: dict) -> np.ndarray:
-    predicciones = []
+def predicciones(features: pd.DataFrame, artefactos: dict, params: dict):
+    """Para cada modelo de cada semilla: (manifiesto, lo que devuelve su predict). Lo usa también
+    multiclase_lgbm, que después convierte las tres columnas en una probabilidad de baja."""
     for ref, (manifiesto, rutas) in artefactos.items():
         faltan = [c for c in manifiesto.features if c not in features.columns]
         if faltan:
@@ -32,5 +33,8 @@ def puntuar(features: pd.DataFrame, artefactos: dict, params: dict) -> np.ndarra
             # En paralelo (todos los núcleos): cada fila se puntúa sola recorriendo los árboles,
             # así que el resultado no depende de la cantidad de hilos, y en un solo hilo 6 modelos
             # de 2.689 árboles sobre 160k filas se comen el presupuesto del mes (ADR 0018).
-            predicciones.append(modelo.predict(X))
-    return np.mean(predicciones, axis=0)
+            yield manifiesto, modelo.predict(X)
+
+
+def puntuar(features: pd.DataFrame, artefactos: dict, params: dict) -> np.ndarray:
+    return np.mean([p for _, p in predicciones(features, artefactos, params)], axis=0)

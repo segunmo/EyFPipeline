@@ -21,7 +21,8 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T4 | Presupuesto de tiempo: 15 min por mes (ADR que reemplaza al 0005) y docs de ejecución | T4a: nada; T4b: T3 | hecha (T4a 2026-12-05, ADR 0018; T4b 2026-12-06) |
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente (después de T6) |
 | T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | hecha (2026-12-07, ADR 0025): BR empata con el base; `base_9s` campeona, cortes fijados; desplegado en la nube |
-| T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A no se adopta (gana 201910, pierde 201909); B armada, falta correrla en Cloud Batch (con OK) |
+| T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A no se adopta (gana 201910, pierde 201909); B adoptada como alternativa `mc_9s` (ADR 0026), corrida en la nube (202005 tardó 12:50; `br_9s` se queda); siguiente candidato: promedio base + multiclase |
+| T8 | Búsqueda de hiperparámetros (Optuna) para la multiclase, en Cloud Batch | T7 (pieza B) | en curso (2026-12-08): etapa `optuna_multiclase` armada y probada en local; falta correrla en Cloud Batch (con OK) |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
 
@@ -391,7 +392,77 @@ Se prueban de a una pieza, contra el base, con `fabrica/comparar_2019.py` (ceter
   2. Las BAJA_1 pesan 0,5.
   3. Quedan todas las bajas y el 20 % de los CONTINUA, elegidos con la semilla del modelo. El puntaje se corrige por ese submuestreo (`q·p / (q·p + 1 − p)`, monótona) para que el ensamble promedie probabilidades en la escala del base.
 - **Lo que NO se toma de Emmanuel** (son otros ejes): sus hiperparámetros (31 hojas, 500 rondas, lr 0,027) y los 3 meses de entrenamiento. Los params del base se eligieron para el binario con todas las filas: si B empata, puede ser por eso, y el paso siguiente sería una búsqueda de hiperparámetros para la multiclase.
-- **Estado:** armada y probada con el mundo sintético. Falta correrla en Cloud Batch (con OK), con el mismo criterio que A.
+- **Corrida en Cloud Batch** (2026-12-07, job `entrenar-20261207-163526`, e2-highmem-16 spot, ~2 h 15 con dos reinicios del spot que retomaron desde los checkpoints; ~5 min por semilla).
+
+  | | 201909 | 201910 |
+  |---|---|---|
+  | base: ganancia máx. ensamble (envíos, AUC) | 275,5 M (4.541, 0,9195) | 292,5 M (3.682, 0,9265) |
+  | multiclase: ganancia máx. ensamble (envíos, AUC) | 274,2 M (4.629, 0,9199) | 297,0 M (5.080, 0,9255) |
+  | multiclase: media de las semillas | 269,7 ± 2,4 M (base 270,3 ± 2,7) | 297,3 ± 3,9 M (base 290,7 ± 1,7) |
+  | multiclase − base, ganancia máx. (IC 90 %, P gana) | −1,6 M [−6,8; +3,8], 30 % | +5,2 M [−1,0; +11,7], 92 % |
+  | multiclase − base, top 4.500 (IC 90 %, P gana) | −4,6 M [−12,1; +3,3], 14 % | **+12,1 M [+4,4; +19,8], 100 %** |
+
+- **Lectura:** es el mejor candidato hasta ahora. En el corte de producción (top 4.500) gana en 201910 con un intervalo lejos del 0. En ganancia máxima el intervalo roza el 0. En 201909 no pierde de forma significativa (los dos intervalos cruzan el 0), y 201909 es el mes con el que Optuna eligió los params del base binario, así que lo favorece. Cumple el criterio en top 4.500 y queda en el borde en ganancia máxima. **Decidido (ADR 0026):** se suma como estrategia alternativa `mc_9s` (top 4.500), no como campeona. Los modelos los entrena `fabrica/entrenar_multiclase.py` con 201903–10 (`mc_lgbm@v1`). Entrenados en Cloud Batch el 2026-12-08 (job `entrenar-20261207-233241`, ~7 min por semilla) y publicados como `mc_lgbm@v1`.
+- **Corrida completa en la nube con las 4 estrategias** (2026-12-08, `reset` + `retroactivo-nube` + `simular-nube`). Todo `ok`.
+
+  | Mes | espera | features | puntuar | total |
+  |---|---|---|---|---|
+  | 202001 | 70 | 185 | 285 | 590 s |
+  | 202002 | 87 | 200 | 296 | 640 s |
+  | 202003 | 61 | 228 | 288 | 634 s |
+  | 202004 | 122 | 206 | 317 | 708 s |
+  | 202005 | 129 | 250 | 314 | **770 s (12:50)** |
+  | 202006 | 50 | 205 | 224 | 553 s |
+
+  `puntuar` pasó de 85–153 s a 224–317 s: los 9 multiclase suman ~2,5–3 min, más que los 1–2 min estimados. **202005 pasó el margen de 12 min** (sigue bajo el límite de 15). Además, `features` crece con la historia: 202007–09 van a estar más cerca del límite.
+- **Ganancia real (informativa, 2020 no elige):** 201911–202004 suma `mc_9s` 1.337,6 M, `base_9s` 1.324,4 M, `br_9s` 1.321,1 M, `base_9s_prop` 1.303,1 M. `mc_9s` gana en 201912, 202001 (+7,6 M) y 202004, empata en 201911 y 202002, y pierde por poco en 202003 (−1,2 M).
+- **Decidido (2026-12-08):** `br_9s` se queda. El alumno prefiere tener más estrategias y considera que el tiempo alcanza. Se saca solo si un mes se acerca a los 15 min (nota en el ADR 0026).
+- **Análisis sin entrenar,** con las predicciones de 2019 que ya están en `fabrica/comparar_2019/predicciones/`, contra el base, bootstrap pareado:
+
+  | | 201909 top 4.500 | 201910 top 4.500 |
+  |---|---|---|
+  | promedio base + multiclase (probabilidades) | +0,0 M [−4,4; +4,4] | +8,4 M [+2,2; +14,3] |
+  | promedio base + multiclase (rankings) | −1,1 M [−5,5; +3,3] | +9,1 M [+3,3; +15,4] |
+  | promedio base + multiclase + BR | −4,0 M [−9,9; +2,2] | +3,3 M [−2,2; +9,9] |
+  | promedio multiclase + drift | −4,6 M [−9,9; +1,1] | +8,5 M [+2,2; +14,3] |
+
+  El promedio de base y multiclase cumple el criterio con más holgura que la multiclase sola: empata 201909 y gana 201910 con un intervalo que no cruza el 0. Sumar BR empeora. Para la multiclase, el corte top 4.500 también es el mejor de la grilla 3.500–6.000 (sumando 201909 y 201910).
+- **Reglas de corte (2026-12-08), con las mismas predicciones de 2019.** Ganancia sumada de 201909 y 201910:
+
+  | regla | base | multiclase | BR |
+  |---|---|---|---|
+  | top 4.500 (la de hoy) | 555,5 M | 565,4 M | 546,7 M |
+  | 3,5 % de los clientes | 558,3 M | 567,1 M | 548,4 M |
+  | umbral teórico p > C/(G+C) = 0,025 (= máx. ganancia esperada) | 532,7 M | 558,8 M | 540,4 M |
+  | 3 × la suma de las probabilidades | 547,0 M | 529,4 M | 548,9 M |
+  | óptimo de cada mes (oráculo, no se puede usar) | 568,1 M | 571,2 M | 565,0 M |
+
+  - Las reglas que usan la probabilidad como si estuviera calibrada (umbral, ganancia esperada, múltiplos de la suma) mandan de más o de menos y pierden contra un número fijo. Los modelos no están calibrados para BAJA_2: su positivo incluye a las BAJA_1, o tienen pesos.
+  - Entre una cantidad fija y el oráculo hay 6–13 M en dos meses: la curva es plana cerca del máximo y el corte no es donde está la plata.
+  - El 3,5 % le gana a top 4.500 por 2–3 M en 2019, pero en 2020 perdió 13,7 M en 202002 (ADR 0025).
+  - **Conclusión:** se mantiene top 4.500 para todas. Lo que puede mover la aguja es el modelo (T8, promedio base + multiclase), no el corte. Una idea que queda sin probar: umbral sobre P(BAJA_2) sola de la multiclase, que sí apunta a la clase que paga (requiere guardar las tres probabilidades).
+
+
+## T8. Optuna para la multiclase
+
+**Por qué.** La multiclase (`mc_9s`, ADR 0026) usa los hiperparámetros del base, que Optuna eligió para el binario con todas las filas. Con tres clases, las BAJA_1 a medio peso y el 20 % de los CONTINUA, el óptimo seguramente es otro: es la mejora con más potencial de las que quedan (T7).
+
+**Diseño y plan:** `docs/superpowers/specs/2026-12-08-t8-optuna-multiclase-design.md` y `docs/superpowers/plans/2026-12-08-t8-optuna-multiclase.md` (aprobados por el alumno).
+
+**Etapa `fabrica/optuna_multiclase.py`** (armada y probada en local el 2026-12-08):
+- **Búsqueda:** 60 trials de Optuna sobre 8 parámetros:
+  - los de LightGBM, incluido el learning rate;
+  - el peso de las BAJA_1;
+  - la fracción de CONTINUA.
+
+  Cada trial usa una semilla, entrena con 201903–08 y corta cuando la ganancia de 201909 deja de mejorar. El trial 0 es la receta de hoy.
+- **Desempate:** los 5 mejores que cumplen el límite de tiempo, más la receta de hoy, se re-entrenan con 3 semillas distintas de la de búsqueda. Gana el de mejor ensamble en 201909.
+- **Límite de tiempo:** el modelo no puede tardar en puntuar más de 1,3 veces lo que tarda uno de `mc_lgbm@v1` en la misma VM.
+- **201910 no entra:** queda para `comparar_2019`.
+- **Cortes del spot:** el estudio se guarda en `<datos>/fabrica/optuna_multiclase/estudio.db` después de cada trial y retoma igual que si no se hubiera cortado.
+- **Salida:** `resumen.json`, con la receta ganadora, y `trials.csv`.
+
+**Correr:** `make imagen` y después `make entrenar ETAPA=optuna_multiclase MAQUINA=e2-highmem-16` (~8–11 h). Después se pasa a mano la receta ganadora a `referencia/recetas_2019.json` (como `multiclase_optuna`) y se corre `comparar_2019` (~1 h).
 
 ## Pendientes sueltos (no son tareas grandes)
 

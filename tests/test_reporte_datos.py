@@ -263,13 +263,13 @@ def test_el_reporte_con_dos_fe_y_meses_rotos(mundo_br):
     rota = next(c for c in ("mpayroll", "mcuentas_saldo", "cproductos") if (previo[c] != 0).any())
     m.escribir_csv(202002, m.entrada(202002).assign(**{rota: 0}))
     procesar_mes(202002, m.al, m.cfg, m.tmp)
-    assert pd.read_csv(m.ruta_reporte("no_disponible.csv")).empty
-    t = pd.read_csv(m.ruta_reporte("tratamiento.csv"))
+    assert pd.read_csv(m.ruta_reporte("nueva/no_disponible.csv")).empty
+    t = pd.read_csv(m.ruta_reporte("nueva/tratamiento.csv"))
     t = t[t["columna"] == rota].set_index("estrategia")["tratamiento"]
     assert t["br_9s"] == "estimada" and t["base_9s"] in ("nulo", "nulo_como_cero", "nulo_mixto", "sin_uso")
-    corridas = pd.read_csv(m.ruta_reporte("detalle_corridas.csv")).set_index("foto_mes")
+    corridas = pd.read_csv(m.ruta_reporte("nueva/detalle_corridas.csv")).set_index("foto_mes")
     assert corridas["estado"].to_dict() == {202001: "ok", 202002: "ok"} and (corridas["corridas_ok"] == 1).all()
-    archivo = pd.read_csv(m.ruta_reporte("archivo.csv"))
+    archivo = pd.read_csv(m.ruta_reporte("nueva/archivo.csv"))
     assert archivo["foto_mes"].tolist() == [202001, 202002] and archivo["huella_entrada"].nunique() == 2
 
     # 202003 falla (cliente repetido): se ve al volver a armar el reporte
@@ -279,8 +279,10 @@ def test_el_reporte_con_dos_fe_y_meses_rotos(mundo_br):
         procesar_mes(202003, m.al, m.cfg, m.tmp)
     ledger.liberar(m.al.datos, 202002)
     procesar_mes(202002, m.al, m.cfg, m.tmp)
-    corridas = pd.read_csv(m.ruta_reporte("detalle_corridas.csv")).set_index("foto_mes")
+    corridas = pd.read_csv(m.ruta_reporte("nueva/detalle_corridas.csv")).set_index("foto_mes")
     assert corridas.loc[202003, "estado"] == "fallido" and "validar_entrada" in corridas.loc[202003, "detalle"]
     assert corridas.loc[202002, "corridas_ok"] == 2
-    html = m.ruta_reporte("index.html").read_text(encoding="utf-8")
+    html = m.ruta_reporte("nueva/index.html").read_text(encoding="utf-8")
     assert "FALLÓ" in html and "REPROCESADO" in html and "&lt;b&gt;" not in html
+    # la versión actual se arma al lado, con los mismos datos, hasta que el equipo elija (ADR 0027)
+    assert "Pipeline churn" in m.ruta_reporte("index.html").read_text(encoding="utf-8")

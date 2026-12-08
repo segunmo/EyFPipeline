@@ -1,7 +1,7 @@
-# 0026. Reglas de lectura del reporte: producción aparte, drift contra el ajuste e intervalos
+# 0027. Reglas de lectura del reporte: producción aparte, drift contra el ajuste e intervalos
 
 - Estado: Propuesto
-- Fecha: 2026-12-07
+- Fecha: 2026-12-08
 - Decidió: pendiente del alumno; Claude propone
 - Modifica: ADR 0014 (sigue siendo un HTML estático con sus CSV; cambia qué calcula y cómo se lee)
 
@@ -21,6 +21,8 @@ Solo cambia el paso `reporte`. Los datos, los scores y los envíos no cambian.
 6. **Los cálculos caros se guardan por mes** en `metricas/reporte/v1/`. El mes que se procesa y los siguientes se recalculan siempre; `reset` borra la carpeta.
 7. **Si una tabla nueva falla, el mes no se frena:** el reporte dice `NO DISPONIBLE` y el motivo.
 
+8. **Las dos versiones conviven hasta que el equipo elija.** El paso `reporte` arma las dos con los mismos datos: la actual en `reporte/` y la nueva en `reporte/nueva/`. La actual está congelada (`pipeline/reporte_actual.py` y `reporte_actual_metricas.py`). Si la nueva falla, el mes cierra igual con la actual.
+
 Los umbrales están arriba de `pipeline/reporte_metricas.py`, calibrados con 2019.
 
 ## Alternativas descartadas
@@ -32,6 +34,7 @@ Los umbrales están arriba de `pipeline/reporte_metricas.py`, calibrados con 201
 ## Consecuencias
 
 - El paso `reporte` tarda más: los tiempos medidos están en HANDOFF §12.
+- Mientras conviven hay código repetido. Al elegir se borra la otra versión: si gana la nueva, pasa a `reporte/index.html`.
 - La ganancia acumulada que se ve baja de 1.324,40M a 620,40M, porque deja de sumar los retroactivos.
 - El bootstrap no incluye el azar de entrenar otro modelo: es evidencia para discutir, no una decisión.
 - Un mes que falla no llega al paso `reporte`: se ve recién la próxima vez que se arma. Hasta entonces, `operar estado`.

@@ -6,6 +6,7 @@ La simulación dibuja todo a partir de dos bloques JSON que tiene adentro ("arqu
   simulación no nombra recursos que no existen.
 - pipeline/produccion.py: los pasos del job son los mismos y en el mismo orden.
 - docs/adr/README.md: el mismo índice, con el mismo estado.
+- pipeline/produccion.yaml: las mismas estrategias, con sus modelos, y la misma campeona.
 
 Si uno falla después de cambiar la arquitectura, se actualiza el JSON de la simulación
 (ver el comentario MANTENIMIENTO al principio del HTML), no el test.
@@ -137,3 +138,30 @@ def test_sin_datos_privados():
         for clave, valor in re.findall(r'^(\w+)\s*=\s*"([^"]+)"', tfvars.read_text(), re.M):
             if clave in ("proyecto", "prefijo", "cuenta_facturacion"):
                 assert valor not in texto, f"la simulación contiene el valor real de {clave}"
+
+
+def _corte_en_texto(corte: dict) -> str:
+    """Cómo escribe la simulación cada corte: top_n 4500 → "top 4.500"; proporcion 0.035 → "3,5 % de los clientes"."""
+    if corte["tipo"] == "top_n":
+        return f"top {corte['n']:,}".replace(",", ".")
+    return f"{corte['fraccion'] * 100:g} % de los clientes".replace(".", ",")
+
+
+def test_las_estrategias_son_las_de_produccion(arq):
+    """El desglose de `puntuar` dibuja las estrategias de produccion.yaml, con sus modelos y su corte."""
+    from pipeline.config_produccion import leer_config
+    c, e = leer_config(), arq["estrategias"]
+    assert e["campeona"] == c.campeona
+    assert [x["id"] for x in e["lista"]] == list(c.estrategias)
+    for x in e["lista"]:
+        assert x["modelos"] == c.estrategias[x["id"]].modelos
+        assert x["corte"] == _corte_en_texto(c.estrategias[x["id"]].corte)
+    assert {m for x in e["lista"] for m in x["modelos"]} == set(e["modelos"])
+    assert {v["fe"] for v in e["modelos"].values()} == set(e["fes"])
+
+
+def test_los_meses_medidos_son_coherentes(tiempos):
+    for m in tiempos["meses_medidos"]:
+        assert abs(m["espera"] + m["job"] - m["total"]) <= 1, m
+    esperas = [m["espera"] for m in tiempos["meses_medidos"]]
+    assert tiempos["espera_medida_s"]["min"] == min(esperas) and tiempos["espera_medida_s"]["max"] == max(esperas)

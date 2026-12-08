@@ -63,6 +63,7 @@ from comun.catalogo import FES, bajar_archivo, leer_manifiesto
 from comun.ganancia import ganancia_acumulada
 from comun.meses import verificar_meses
 from comun.metricas import auc
+from pipeline.estrategias.multiclase_lgbm import a_probabilidad
 
 RECETAS = config.RAIZ / "referencia" / "recetas_2019.json"
 MESES_AJUSTE = verificar_meses(range(201903, 201909), "ajuste")
@@ -96,9 +97,11 @@ def _vista(con, rutas: list[Path]) -> None:
     con.execute(f"CREATE OR REPLACE VIEW historia AS SELECT * FROM read_parquet([{lista}], union_by_name=true)")
 
 
-def matrices(al, modelo_ref: str, tmp: Path, fe_version: str | None = None) -> dict[int, pd.DataFrame]:
+def matrices(al, modelo_ref: str, tmp: Path, fe_version: str | None = None,
+             tipo=np.float32) -> dict[int, pd.DataFrame]:
     """Features de `fe_version` (por defecto, el FE del modelo) para 201903–201910, mes por mes, en
-    float32 (memoria: el FE de Bayesian Ridge tiene 3.026 columnas), con la clase pegada."""
+    `tipo`, con la clase pegada. float32 por defecto (memoria: el FE de Bayesian Ridge tiene 3.026
+    columnas); entrenar_multiclase pide float64, el tipo con el que producción puntúa."""
     man = leer_manifiesto(al.modelos, modelo_ref)
     fe_version = fe_version or man.fe_version
     meses = [*MESES_AJUSTE, MES_SELECCION, MES_TEST]
@@ -140,7 +143,7 @@ def matrices(al, modelo_ref: str, tmp: Path, fe_version: str | None = None) -> d
             # precisión y el cruce con la clase falla. Como feature (DESVÍO D5) sí va en float32,
             # igual en los dos modelos: con max_bin 31 el redondeo no cambia los cortes.
             claves = X[[config.ID]].astype("int64").assign(**{config.MES: m})
-            X = X.astype(np.float32)
+            X = X.astype(tipo)
             X = X.join(claves.merge(clase, on=[config.ID, config.MES], how="left")[[config.CLASE]])
             if X[config.CLASE].isna().any():
                 raise ValueError(f"{m}: hay clientes sin clase (la siembra la tiene completa hasta 201910)")
@@ -181,7 +184,21 @@ def entrenar_y_predecir(datos_mes: dict[int, pd.DataFrame], receta: dict, semill
     de las probabilidades del base (es monótona: no cambia el orden de un modelo, sí el promedio
     del ensamble, que así promedia probabilidades comparables).
     """
-    train = pd.concat([datos_mes[m] for m in MESES_AJUSTE])
+    modelo = entrenar([datos_mes[m] for m in MESES_AJUSTE], receta, semilla, rondas)
+    ent = receta.get("entrenamiento")
+    salida = {}
+    for m in (MES_SELECCION, MES_TEST):
+        p = modelo.predict(datos_mes[m].drop(columns=[config.CLASE]))
+        if ent is not None:
+            p = a_probabilidad(p, ent["continua_conservada"])  # la misma que usa producción
+        salida[m] = p
+    return salida
+
+
+def entrenar(meses: list[pd.DataFrame], receta: dict, semilla: int, rondas: int) -> lgb.Booster:
+    """Un LightGBM con la receta sobre los meses dados (cada uno con la clase pegada). Lo usan esta
+    etapa (201903–08) y fabrica/entrenar_multiclase.py (201903–10, para producción)."""
+    train = pd.concat(meses)
     clase = train.pop(config.CLASE)
     params = receta["params"] | {"seed": semilla, "deterministic": True, "force_row_wise": True}
     ent = receta.get("entrenamiento")
@@ -194,18 +211,7 @@ def entrenar_y_predecir(datos_mes: dict[int, pd.DataFrame], receta: dict, semill
         params |= {"objective": "multiclass", "num_class": 3}
     else:
         raise ValueError(f"entrenamiento desconocido: {ent['objetivo']}")
-    modelo = lgb.train(params, lgb.Dataset(train, label=y, weight=w, params=params), num_boost_round=rondas)
-    del train
-    salida = {}
-    for m in (MES_SELECCION, MES_TEST):
-        p = modelo.predict(datos_mes[m].drop(columns=[config.CLASE]))
-        if ent is not None:
-            # Con una fracción q de los CONTINUA, las odds de baja quedan multiplicadas por 1/q:
-            # odds reales = q · odds de la muestra  →  p = q·p̂ / (q·p̂ + 1 − p̂).
-            p, q = p[:, 1:].sum(axis=1), ent["continua_conservada"]
-            p = q * p / (q * p + 1 - p)
-        salida[m] = p
-    return salida
+    return lgb.train(params, lgb.Dataset(train, label=y, weight=w, params=params), num_boost_round=rondas)
 
 
 def _metricas(clase: pd.Series, p: np.ndarray) -> dict:

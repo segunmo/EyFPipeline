@@ -57,10 +57,10 @@ def test_corte_desconocido():
 
 
 def test_config_real():
-    """produccion.yaml después de la comparación de 2019 (ADR 0025, cierra Q3)."""
+    """produccion.yaml después de la comparación de 2019 (ADR 0025, cierra Q3) y de T7 (ADR 0026)."""
     c = leer_config()
     assert c.campeona == "base_9s"
-    assert set(c.estrategias) == {"base_9s", "base_9s_prop", "br_9s"}
+    assert set(c.estrategias) == {"base_9s", "base_9s_prop", "br_9s", "mc_9s"}
     assert c.estrategias["base_9s"].corte == {"tipo": "top_n", "n": 4500}
     assert c.estrategias["base_9s_prop"].corte == {"tipo": "proporcion", "fraccion": 0.035}
     # base_9s_prop cambia un solo eje: mismo modelo y parámetros que base_9s, otro corte.
@@ -68,6 +68,9 @@ def test_config_real():
     assert c.estrategias["base_9s"].params == c.estrategias["base_9s_prop"].params == {}
     assert c.estrategias["br_9s"].modelos == ["br_lgbm@v1"]  # ADR 0023: retadora, con su FE
     assert c.estrategias["br_9s"].corte == {"tipo": "top_n", "n": 4500}
+    # ADR 0026: la multiclase es una alternativa más (no la campeona), con el corte de la campeona.
+    assert c.estrategias["mc_9s"].modulo == "multiclase_lgbm" and c.estrategias["mc_9s"].modelos == ["mc_lgbm@v1"]
+    assert c.estrategias["mc_9s"].corte == c.estrategias["base_9s"].corte
     assert not any(e.corte.get("provisorio") for e in c.estrategias.values())  # Q3 cerrada
     assert c.tiempo == Tiempo(limite_s=900, margen_s=720, objetivo_uso_s=600)  # ADR 0018
 
@@ -139,3 +142,37 @@ def test_promedio_lgbm_usa_todos_los_nucleos_y_da_lo_mismo(modelo_chico_2_semill
     esperado = np.mean([lgb.Booster(model_file=str(r)).predict(X, num_threads=1)
                         for r in artefactos["chico@v1"][1].values()], axis=0)
     np.testing.assert_array_equal(p, esperado)
+
+
+def test_multiclase_a_probabilidad():
+    """P(BAJA_1) + P(BAJA_2), deshaciendo el submuestreo de los CONTINUA (ADR 0026)."""
+    from pipeline.estrategias.multiclase_lgbm import a_probabilidad
+    p = np.array([[0.5, 0.25, 0.25], [0.9, 0.05, 0.05], [1.0, 0.0, 0.0]])
+    # q = 1: sin submuestreo, es la suma. q = 0.2: odds × 0.2 (0.5 → 1/6, 0.1 → 0.02/0.92).
+    assert np.allclose(a_probabilidad(p, 1.0), [0.5, 0.1, 0.0])
+    assert np.allclose(a_probabilidad(p, 0.2), [1 / 6, 0.02 / 0.92, 0.0])
+    with pytest.raises(ValueError, match="3 clases"):
+        a_probabilidad(np.array([0.1, 0.2]), 0.2)
+
+
+def test_multiclase_lgbm_puntua(tmp_path):
+    import lightgbm as lgb
+    rng = np.random.default_rng(config.SEMILLA)
+    X = pd.DataFrame(rng.normal(size=(300, 4)), columns=list("abcd"))
+    y = rng.integers(0, 3, 300)
+    rutas = {}
+    for s in (1977, 1978):
+        params = dict(objective="multiclass", num_class=3, num_leaves=4, min_data_in_leaf=5, seed=s,
+                      deterministic=True, force_row_wise=True, verbose=-1, num_threads=1)
+        ruta = tmp_path / f"multiclase_seed{s}.txt"
+        lgb.train(params, lgb.Dataset(X, label=y), num_boost_round=5).save_model(str(ruta))
+        rutas[ruta.name] = ruta
+    m = Manifiesto(modelo_id="mc", version="v1", fe_version="x", meses_ajuste=[201903],
+                   semillas=[1977, 1978], features=list("abcd"),
+                   archivos={n: huella_archivo(r) for n, r in rutas.items()},
+                   params={"continua_conservada": 0.2}, commit="t", creado="t")
+    p = cargar_estrategia("multiclase_lgbm").puntuar(X, {"mc@v1": (m, rutas)}, {})
+    assert p.shape == (300,) and ((p > 0) & (p < 1)).all()
+    from pipeline.estrategias.multiclase_lgbm import a_probabilidad
+    esperado = np.mean([a_probabilidad(lgb.Booster(model_file=str(r)).predict(X), 0.2) for r in rutas.values()], axis=0)
+    assert np.allclose(p, esperado)

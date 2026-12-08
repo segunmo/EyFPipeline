@@ -43,6 +43,7 @@ from pipeline.estrategias import cargar_estrategia, cortar, describir
 from pipeline.madurar import metricas_y_curvas
 from pipeline.reparar import reparar
 from pipeline.reporte import generar_reporte
+from pipeline.reporte_actual import generar_reporte as generar_reporte_actual
 from pipeline.reporte_datos import tablas_del_reporte
 from pipeline.reporte_metricas import corte_legible
 from pipeline.validar import leer_entrada, validar_entrada
@@ -329,7 +330,14 @@ def _avisos(cfg: ConfigProduccion) -> list[str]:
             if e.corte.get("provisorio")]
 
 
+def _subir_reporte(al: Almacenes, carpeta: Path, destino: str) -> None:
+    for archivo in sorted(carpeta.iterdir()):
+        al.salidas.subir(archivo, f"{destino}{archivo.name}")
+
+
 def _reporte(ctx):
+    """Arma las dos versiones del reporte con los mismos datos, hasta que el equipo elija una (ADR 0027):
+    la actual en reporte/ y la nueva en reporte/nueva/."""
     al = ctx["al"]
     actual = {"mes": ctx["mes"], "segundos": dict(ctx["segundos"]), "total": _total(ctx)["total"]}
     tablas = {"corridas": _tabla_corridas(al, actual),
@@ -340,12 +348,14 @@ def _reporte(ctx):
               "maduras": _leer_parquet(al.datos, "metricas/maduras.parquet"),
               "curvas": _leer_parquet(al.datos, "metricas/curvas.parquet"),
               "estrategias": _tabla_estrategias(ctx["cfg"])}
-    tablas |= tablas_del_reporte(al, ctx["cfg"], ctx["mes"], ctx["trabajo"], ctx["todos_scores"], tablas["maduras"],
-                                 tablas["reparaciones"])
-    destino = generar_reporte(tablas, ctx["trabajo"] / "reporte", ctx["cfg"].tiempo,
-                              _avisos(ctx["cfg"])).parent
-    for archivo in sorted(destino.iterdir()):
-        al.salidas.subir(archivo, f"reporte/{archivo.name}")
+    tiempo, avisos = ctx["cfg"].tiempo, _avisos(ctx["cfg"])
+    _subir_reporte(al, generar_reporte_actual(tablas, ctx["trabajo"] / "reporte_actual", tiempo, avisos).parent, "reporte/")
+    try:
+        tablas |= tablas_del_reporte(al, ctx["cfg"], ctx["mes"], ctx["trabajo"], ctx["todos_scores"], tablas["maduras"],
+                                     tablas["reparaciones"])
+        _subir_reporte(al, generar_reporte(tablas, ctx["trabajo"] / "reporte", tiempo, avisos).parent, "reporte/nueva/")
+    except Exception as e:  # está a prueba: si falla, el mes cierra igual con el reporte actual
+        print(f"reporte: no se pudo armar la versión nueva: {e!r}", flush=True)
 
 
 PASOS = [("validar_entrada", _validar_entrada), ("reparar", _reparar),
