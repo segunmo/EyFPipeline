@@ -13,16 +13,18 @@ import re
 from pathlib import Path
 from typing import Callable
 
+import duckdb
 import numpy as np
 import pandas as pd
 
 from comun import config, features_br, metricas
 from comun.almacen import Almacen, Almacenes
 from comun.catalogo import FES, bajar_archivo, leer_manifiesto
+from comun.features import corrected_expression, qi
 from comun.meses import sumar_meses
 from pipeline import ledger
 from pipeline.config_produccion import ConfigProduccion
-from pipeline.drift import psi
+from pipeline.drift import _proporciones, psi
 from pipeline.reparar import CLAVES
 from pipeline.reporte_metricas import CAMBIO_ESCALA, SALTO_CEROS, VARIABLES_FECHA, es_retroactivo
 
@@ -225,7 +227,92 @@ def saltos(antes: pd.DataFrame, ahora: pd.DataFrame, ya_rotas: set[str]) -> pd.D
     return pd.DataFrame(filas, columns=["columna", "tipo_rotura", "metrica", "valor", "umbral"])
 
 
-def _calcular_mes(al: Almacenes, mes: int, rotas: set[str]) -> dict[str, pd.DataFrame]:
+def importancia(infos: dict[str, dict]) -> pd.DataFrame:
+    """Peso de cada columna del archivo en cada estrategia: la suma del de sus features (suma 1).
+
+    Una variable de negocio (p. ej. m_payroll) reparte su peso en partes iguales entre sus columnas.
+    """
+    filas = []
+    for estrategia, info in infos.items():
+        pesos: dict[str, float] = {}
+        for f, g in info["importancia"].items():
+            columnas = origen(f)[0]
+            for c in columnas:
+                pesos[c] = pesos.get(c, 0.0) + g / len(columnas)
+        filas += [(estrategia, c, p) for c, p in sorted(pesos.items(), key=lambda x: (-x[1], x[0]))]
+    return pd.DataFrame(filas, columns=["estrategia", "variable", "importancia"])
+
+
+# --- Drift contra los meses de ajuste --------------------------------------------
+
+ANULADA = 0.2  # el FE anuló más del 20 % de la columna en ese mes: llegó rota
+
+
+def _corregir(df: pd.DataFrame) -> pd.DataFrame:
+    """El mes con las correcciones del FE, como lo ve el modelo (el signo de mactivos_margen; nulo donde 2019
+    traía un 0 falso)."""
+    con = duckdb.connect()
+    try:
+        con.register("mes", df)
+        return con.execute("SELECT " + ", ".join(f"{corrected_expression(c)} AS {qi(c)}" for c in df.columns)
+                           + " FROM mes r").df()
+    finally:
+        con.close()
+
+
+def _numeros(serie: pd.Series) -> np.ndarray:
+    return serie.to_numpy(dtype=float, na_value=np.nan)
+
+
+def referencia_ajuste(al: Almacenes, meses: list[int], n_bins: int = 10) -> dict[str, dict]:
+    """Los bins de cada variable (cuantiles) y su proporción, con los meses de ajuste juntos.
+
+    Si una variable llegó rota en un mes de 2019 (el FE la anula), ese mes no cuenta para ella: si no, la
+    referencia tendría nulos que ningún mes sano tiene y daría drift siempre.
+    """
+    sanas: dict[str, list] = {}
+    todas: dict[str, list] = {}
+    for m in meses:
+        crudo = _leer(al.datos, f"historia/reparado/foto_mes={m}/data.parquet")
+        df = _corregir(crudo)
+        for c in df.columns:
+            if c in CLAVES:
+                continue
+            x = _numeros(df[c])
+            todas.setdefault(c, []).append(x)
+            if np.isnan(x).mean() - crudo[c].isna().mean() <= ANULADA:
+                sanas.setdefault(c, []).append(x)
+    ref = {}
+    for c in list(todas):
+        partes = todas.pop(c)  # pop: 8 meses de 150 columnas es más de 1 GB, se libera de a una
+        x = np.concatenate(sanas.pop(c, partes))
+        v = x[~np.isnan(x)]
+        bordes = np.unique(np.quantile(v, np.linspace(0, 1, n_bins + 1)[1:-1])) if len(v) else np.array([])
+        ref[c] = {"bordes": bordes.tolist(), "proporciones": _proporciones(x, bordes).tolist(),
+                  "nulos": float(np.isnan(x).mean())}
+    return ref
+
+
+def drift_ajuste(actual: pd.DataFrame, ref: dict[str, dict]) -> pd.DataFrame:
+    """El mismo PSI que drift.py, contra la referencia ya calculada (con las columnas de esa tabla)."""
+    filas = []
+    for c, r in ref.items():
+        if c not in actual.columns:
+            continue
+        x = _numeros(actual[c])
+        p_ref, p_act = np.array(r["proporciones"]), _proporciones(x, np.array(r["bordes"]))
+        filas.append(("ajuste", c, float(np.sum((p_act - p_ref) * np.log(p_act / p_ref))), r["nulos"],
+                      float(np.isnan(x).mean())))
+    return pd.DataFrame(filas, columns=["contra", "variable", "psi", "nulos_ref", "nulos_actual"])
+
+
+def meses_ajuste(al: Almacenes, cfg: ConfigProduccion) -> list[int]:
+    """Los meses con los que se entrenó la campeona, según los manifiestos de sus modelos."""
+    return sorted({int(m) for ref in cfg.estrategias[cfg.campeona].modelos
+                   for m in leer_manifiesto(al.modelos, ref).meses_ajuste})
+
+
+def _calcular_mes(al: Almacenes, mes: int, rotas: set[str], ref: dict[str, dict]) -> dict[str, pd.DataFrame]:
     """Lo que se calcula una sola vez por mes: compara el archivo como llegó con el mes anterior."""
     crudo = _leer(al.datos, f"historia/crudo/foto_mes={mes}/data.parquet")
     previo = _leer(al.datos, f"historia/reparado/foto_mes={sumar_meses(mes, -1)}/data.parquet")
@@ -234,23 +321,33 @@ def _calcular_mes(al: Almacenes, mes: int, rotas: set[str]) -> dict[str, pd.Data
         "foto_mes": mes, "filas": len(crudo), "clientes": len(ids), "duplicados": len(crudo) - len(ids),
         "columnas": crudo.shape[1], "filas_mes_anterior": len(previo), "clientes_nuevos": len(ids - antes),
         "clientes_que_no_estan": len(antes - ids)}])
-    return {"archivo": archivo, "saltos": saltos(perfil(previo), perfil(crudo), rotas).assign(foto_mes=mes)}
+    return {"archivo": archivo, "saltos": saltos(perfil(previo), perfil(crudo), rotas).assign(foto_mes=mes),
+            "drift_ajuste": drift_ajuste(
+                _corregir(_leer(al.datos, f"historia/reparado/foto_mes={mes}/data.parquet")), ref).assign(foto_mes=mes)}
 
 
-def por_mes(al: Almacenes, mes: int, reparaciones: pd.DataFrame) -> dict[str, pd.DataFrame]:
+def por_mes(al: Almacenes, cfg: ConfigProduccion, mes: int, reparaciones: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """Las tablas de _calcular_mes de todos los meses procesados, calculando solo lo que falta.
 
     El mes en curso se recalcula siempre, y los posteriores también: si se reprocesa uno del medio, el
     siguiente estaba comparado con la versión vieja.
     """
+    ajuste = meses_ajuste(al, cfg)
+    # La carpeta lleva los meses de ajuste: si cambia la campeona y con ella la referencia, se recalcula
+    raiz = f"{CACHE}ajuste_{ajuste[0]}_{ajuste[-1]}_{len(ajuste)}/"
+    if al.datos.existe(raiz + "referencia.json"):
+        ref = json.loads(al.datos.leer_bytes(raiz + "referencia.json"))
+    else:
+        ref = referencia_ajuste(al, ajuste)
+        al.datos.escribir_bytes(raiz + "referencia.json", json.dumps(ref).encode())
     partes: dict[str, list] = {}
     for m in sorted({mes} | set(ledger.meses_ok(al.datos))):
-        carpeta = f"{CACHE}foto_mes={m}/"
+        carpeta = f"{raiz}foto_mes={m}/"
         guardadas = [r for r in al.datos.listar(carpeta) if r.endswith(".parquet")]
         if m < mes and guardadas:
             tablas = {r.split("/")[-1].removesuffix(".parquet"): _leer(al.datos, r) for r in guardadas}
         else:
-            tablas = _calcular_mes(al, m, set(reparaciones.loc[reparaciones["foto_mes"] == m, "columna"]))
+            tablas = _calcular_mes(al, m, set(reparaciones.loc[reparaciones["foto_mes"] == m, "columna"]), ref)
             for nombre, df in tablas.items():
                 _escribir(al.datos, f"{carpeta}{nombre}.parquet", df)
         for nombre, df in tablas.items():
@@ -317,13 +414,13 @@ def tablas_del_reporte(al: Almacenes, cfg: ConfigProduccion, mes: int, trabajo: 
     def de_los_modelos():
         infos = info_estrategias(al, cfg, trabajo)
         clientes = scores.groupby("foto_mes")[config.ID].nunique().to_dict()
-        return {"tratamiento": tratamiento(reparaciones, infos, clientes),
+        return {"importancia": importancia(infos), "tratamiento": tratamiento(reparaciones, infos, clientes),
                 "contagio": contagio(reparaciones, infos, productivos)}
 
     intentar("AUC de BAJA+2", lambda: {"maduras": maduras.merge(
         auc_baja2(scores, _clases(al, scores[config.MES])), on=["foto_mes", "estrategia"], how="left")})
     intentar("cuánto se movió el score", lambda: {"psi_score": psi_score(scores)})
     intentar("tratamiento de cada estrategia", de_los_modelos)
-    intentar("salud del archivo", lambda: por_mes(al, mes, reparaciones))
+    intentar("salud del archivo y drift contra el entrenamiento", lambda: por_mes(al, cfg, mes, reparaciones))
     tablas["no_disponible"] = pd.DataFrame(faltan, columns=["tabla", "motivo"])
     return tablas

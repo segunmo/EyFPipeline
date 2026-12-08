@@ -354,7 +354,8 @@ def _lineas(ax, df, x, y, serie, titulo, lineas=None, log=False, campeona="", li
     ax.set_xticks(range(len(meses)), [str(m) for m in meses], rotation=45)
     if log:
         ax.set_yscale("symlog", linthresh=0.01)  # symlog: el PSI puede ser 0
-        ax.set_ylim(bottom=0)  # los valores nunca son negativos: sin la mitad de abajo del eje
+        # los valores nunca son negativos: sin la mitad de abajo del eje, y con aire arriba
+        ax.set_ylim(0, max(float(df[y].max()), *(lineas or {}).values(), 0.01) * 2)
     ax.set_title(titulo)
     if len(colores) > 3:  # muchas series: la leyenda afuera, a la derecha, para no tapar las líneas
         ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1))
@@ -776,22 +777,37 @@ def _drift(c) -> str:
     if d.empty:
         return html + _vacio("sin datos")
     html += _nota(f"El PSI mide cuánto cambió la distribución de una variable; más de {rm.PSI_ALTO} es un cambio "
-                  f"fuerte. Acá no están las variables reparadas: ahí cambió el dato, no los clientes. "
-                  f"<b>recurrente</b>: ya venía alta en la mitad o más de los meses previos (se muestra, no se alerta).")
+                  f"fuerte. Se compara con {'los meses de ajuste del modelo' if 'ajuste' in set(d['contra']) else '201912'} "
+                  f"y con el mes anterior. No están las variables reparadas (cambió el dato, no los clientes) ni las fechas "
+                  f"de las tarjetas (cambian con el calendario). Van primero las que más importan: <b>prioridad</b> = PSI × "
+                  f"peso en la campeona. <b>Ya venía alta</b>: en la mitad o más de los meses previos; no se alerta.")
     real = d[~d["artefacto"]]
     if len(real):
         base = real[real["contra"] != "mes_anterior"]
-        criticas = base.groupby("variable")["psi"].max().sort_values(ascending=False).head(6).index
+        orden = "prioridad" if real["prioridad"].notna().any() else "psi"
+        criticas = base.groupby("variable")[orden].max().sort_values(ascending=False).head(6).index
         if len(criticas):
             html += _grafico(base[base["variable"].isin(criticas)], "foto_mes", "psi", "variable",
-                             f"PSI de las {len(criticas)} variables que más cambiaron, contra 201912 (escala log)",
+                             f"PSI de las {len(criticas)} variables con más prioridad, contra "
+                             f"{'los meses de ajuste' if (base['contra'] == 'ajuste').any() else '201912'} (escala log)",
                              {f"PSI {rm.PSI_ALTO}": rm.PSI_ALTO}, log=True, ancho=9)
-        top = (real.sort_values("psi", ascending=False).groupby(["foto_mes", "contra"]).head(10)
-               .sort_values(["foto_mes", "contra", "psi"], ascending=[True, True, False]))
-        columnas = [x for x in ["contra", "variable", "psi", "nulos_ref", "nulos_actual", "recurrente"]
-                    if x in top.columns]
-        for mes in sorted(top["foto_mes"].unique(), reverse=True):
-            html += _plegable(f"Las 10 que más cambiaron en {mes}", _tabla(top.loc[top["foto_mes"] == mes, columnas]))
+        # una fila por variable y mes, con sus dos comparaciones
+        t = real.pivot_table(index=["foto_mes", "variable"], columns="contra", values="psi", aggfunc="max")
+        t = t.join(real.groupby(["foto_mes", "variable"])[[orden, "importancia"]].max()
+                   .rename(columns={"psi": "orden", "prioridad": "orden"}))
+        t = t.join(real.groupby(["foto_mes", "variable"])[["recurrente", "rotura_parcial"]].max()).reset_index()
+        top = t.sort_values(["foto_mes", "orden"], ascending=[False, False]).groupby("foto_mes").head(10)
+        nombres = {x: {"ajuste": "PSI contra el ajuste", "mes_anterior": "PSI contra el mes anterior"}.get(
+            x, f"PSI contra {x}") for x in real["contra"].unique()}
+        for mes, g in top.groupby("foto_mes", sort=False):
+            vista = pd.DataFrame({"Variable": g["variable"]} | {n: g[x].map(lambda v: _dec(v, 2))
+                                                                for x, n in nombres.items()})
+            vista["Peso en la campeona"] = g["importancia"].map(_pct)
+            vista["Prioridad"] = g["orden"].map(lambda v: _dec(v, 4))
+            vista["Lectura"] = np.where(g["rotura_parcial"], "posible rotura parcial",
+                                        np.where(g["recurrente"], "ya venía alta", ""))
+            html += _plegable(f"Las 10 con más prioridad en {mes}",
+                              _tabla(vista, derecha=(*nombres.values(), "Peso en la campeona", "Prioridad")))
     return html
 
 
@@ -947,6 +963,7 @@ OPCIONALES = {
     "archivo": ["foto_mes"], "saltos": ["foto_mes", "columna", "tipo_rotura", "metrica", "valor", "umbral"],
     "tratamiento": ["foto_mes", "estrategia", "columna", "tratamiento"], "contagio": ["foto_mes", "estrategia"],
     "psi_score": ["foto_mes", "estrategia", "psi_mes_anterior", "psi_referencia"],
+    "drift_ajuste": ["foto_mes", "contra", "variable", "psi"], "importancia": ["estrategia", "variable", "importancia"],
     "no_disponible": ["tabla", "motivo"],
 }
 
@@ -958,8 +975,10 @@ def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiem
     tablas = tablas | {"maduras": rm.normalizar(tablas["maduras"])}
     corridas, reparaciones, maduras = tablas["corridas"], tablas["reparaciones"], tablas["maduras"]
     campeona = _campeona(tablas)
-    drift_marcado = rm.marcar_recurrentes(rm.marcar_artefactos(tablas["drift"], reparaciones))
     tablas = {n: pd.DataFrame(columns=cols) for n, cols in OPCIONALES.items()} | tablas
+    drift = rm.preparar_drift(tablas["drift"], tablas["drift_ajuste"], tablas["importancia"], campeona)
+    drift_marcado = rm.marcar_parciales(
+        rm.marcar_recurrentes(rm.marcar_artefactos(drift, reparaciones)), reparaciones)
     alertas = rm.alertas(corridas, reparaciones, drift_marcado, tablas["scores"], maduras, campeona, tiempo,
                          tablas["contagio"])
     roturas = rm.roturas(reparaciones, drift_marcado, tablas["saltos"])

@@ -43,6 +43,18 @@ SALTO_CEROS = 0.30           # la proporción de ceros sube 30 puntos de un mes 
 CAMBIO_ESCALA = 5.0          # la mediana o el p99 cambian 5 veces o más
 CAMBIO_CLIENTES = 0.05       # filas, altas o bajas de clientes: más del 5 % del mes anterior
 CONTAGIO_ALTO = 0.01         # los lags y deltas que miran un mes roto pesan ≥ 1 % en el modelo
+IMPORTANCIA_MINIMA = 0.005   # una variable que pesa < 0,5 % del modelo no dispara una alerta por su drift
+FAMILIA_ROTA = 3             # 3 o más columnas rotas de una familia: las otras que cambian pueden estar rotas a medias
+# Columnas que salen del mismo origen (se busca en orden: gana la primera que coincide)
+FAMILIAS = [
+    ("transacciones y canales", re.compile(
+        r"trx|_quarter|transacciones|cajas_|cajeros|atm|autoservicio|cheques|callcenter|homebanking|mobile_app|"
+        r"internet|^[cm]t?tarjeta_\w+_(?:consumo|descuentos)")),
+    ("rentabilidad y comisiones", re.compile(r"rentabilidad|comisiones|_margen")),
+    ("resumen de tarjetas", re.compile(r"^(?:Visa|Master)_")),
+    ("préstamos", re.compile(r"prestamos")),
+    ("cuentas, inversiones y saldos", re.compile(r"cuenta|caja_ahorro|plazo_fijo|inversion")),
+]
 # Fechas de las tarjetas: cambian con el calendario, no con los clientes. No se les calcula drift ni escala.
 VARIABLES_FECHA = re.compile(r"_(fultimo_cierre|Fvencimiento|Finiciomora)$")
 
@@ -54,6 +66,7 @@ ACCIONES = {
     "reparaciones": "Ver qué variables son en Calidad de datos. Si el origen manda una corrección, reprocesar.",
     "score": "Revisar primero Calidad de datos; si está bien, mirar Drift en el anexo.",
     "contagio": "Tenerlo en cuenta al leer los scores. Se arregla reprocesando el mes roto y los siguientes.",
+    "rotura_parcial": "Preguntar por esas variables junto con el archivo corregido: puede ser el mismo problema.",
     "drift": "Nada urgente: ver si se repite el mes que viene o si baja el AUC. Ahí, evaluar reentrenar.",
     "corte": "Anotarlo para revisar la regla de corte con el equipo. Este mes ya no se puede cambiar.",
 }
@@ -73,6 +86,11 @@ def _entero(x) -> str:
 def _porcentaje(x: float, decimales: int = 1) -> str:
     """0.0543 → '5,4%'."""
     return f"{x:.{decimales}%}".replace(".", ",")
+
+
+def _decimal(x: float, decimales: int = 2) -> str:
+    """0.947 → '0,95'."""
+    return f"{x:.{decimales}f}".replace(".", ",")
 
 
 def _signo(x: float) -> str:
@@ -106,6 +124,46 @@ def marcar_artefactos(drift: pd.DataFrame, reparaciones: pd.DataFrame) -> pd.Dat
         (int(m), v) in reparadas or (c == "mes_anterior" and (sumar_meses(int(m), -1), v) in reparadas)
         for m, v, c in zip(d["foto_mes"], d["variable"], d["contra"])], dtype=bool)
     d["capeado"] = d["psi"] >= 0.99 * TOPE_PSI
+    return d
+
+
+def familia(variable: str) -> str:
+    return next((nombre for nombre, patron in FAMILIAS if patron.search(variable)), "otras")
+
+
+def preparar_drift(drift: pd.DataFrame, ajuste: pd.DataFrame, importancia: pd.DataFrame,
+                   campeona: str) -> pd.DataFrame:
+    """La tabla de drift que lee el reporte: contra los meses de ajuste y contra el mes anterior.
+
+    `drift` es la del pipeline, que compara con 201912 y con el mes anterior. Un solo mes es una mala
+    referencia: si hay tabla contra los meses de ajuste, reemplaza a la de 201912. Las variables de fecha
+    se sacan. prioridad = PSI × peso de la variable en la campeona.
+    """
+    d = drift
+    if len(ajuste):
+        d = pd.concat([drift[drift["contra"].astype(str) == "mes_anterior"], ajuste], ignore_index=True)
+    d = d[[not VARIABLES_FECHA.search(str(v)) for v in d["variable"]]].reset_index(drop=True)
+    peso = importancia[importancia["estrategia"] == campeona].set_index("variable")["importancia"]
+    # sin importancias a mano queda vacía (NaN): no se filtra nada por peso
+    d["importancia"] = d["variable"].map(peso).fillna(0.0).astype(float) if len(peso) else np.nan
+    d["prioridad"] = d["psi"] * d["importancia"]
+    return d
+
+
+def marcar_parciales(drift: pd.DataFrame, reparaciones: pd.DataFrame) -> pd.DataFrame:
+    """Agrega `rotura_parcial`: cambió fuerte contra el mes anterior, no se reparó, y ese mes se rompió su familia.
+
+    Ejemplo: ctrx_quarter en 202006, cuando llegaron en cero decenas de variables de transacciones. Es más
+    probable que esté mal calculada en origen que un cambio real de los clientes.
+    """
+    d = drift.copy()
+    rotas = {(int(m), familia(c)): 0 for m, c in zip(reparaciones["foto_mes"], reparaciones["columna"])}
+    for m, c in zip(reparaciones["foto_mes"], reparaciones["columna"]):
+        rotas[(int(m), familia(c))] += 1
+    saltaron = {(int(m), v) for a, p, m, v, contra in zip(d["artefacto"], d["psi"], d["foto_mes"], d["variable"], d["contra"])
+                if not a and p > PSI_ALTO and contra == "mes_anterior" and familia(v) != "otras"
+                and rotas.get((int(m), familia(v)), 0) >= FAMILIA_ROTA}
+    d["rotura_parcial"] = np.array([(int(m), v) in saltaron for m, v in zip(d["foto_mes"], d["variable"])], dtype=bool)
     return d
 
 
@@ -593,13 +651,24 @@ def alertas(corridas: pd.DataFrame, reparaciones: pd.DataFrame, drift_marcado: p
                 alerta(mes, "amarillo", "score", "SALTO DE SCORE",
                        f"p50 del score de {campeona} {salto:.2f}× la mediana de los meses anteriores")
         d = drift_marcado[(drift_marcado["foto_mes"] == mes) & ~drift_marcado["artefacto"]
-                          & ~drift_marcado["recurrente"] & (drift_marcado["psi"] > PSI_ALTO)]
-        if len(d):
-            top = d.groupby("variable")["psi"].max().sort_values(ascending=False)
-            lista = ", ".join(f"{v} ({p:.2f})" for v, p in top.head(5).items())
-            alerta(mes, "amarillo", "drift", "DRIFT REAL",
-                   f"{len(top)} variable{'s' if len(top) > 1 else ''} con PSI real > {PSI_ALTO} "
-                   f"que no venía{'n' if len(top) > 1 else ''} alta{'s' if len(top) > 1 else ''}: {lista}")
+                          & (drift_marcado["psi"] > PSI_ALTO)]
+        if "importancia" in d.columns:  # las que casi no pesan en el modelo quedan en la tabla, sin alerta
+            d = d[~(d["importancia"] < IMPORTANCIA_MINIMA)]
+        parcial = d["rotura_parcial"].astype(bool) if "rotura_parcial" in d.columns else pd.Series(False, index=d.index)
+        for g, tipo, etiqueta, texto in (
+                (d[parcial], "rotura_parcial", "POSIBLE ROTURA PARCIAL",
+                 "con un cambio fuerte el mismo mes en que se rompieron otras de su familia"),
+                (d[~parcial & ~d["recurrente"]], "drift", "DRIFT REAL",
+                 f"con un cambio fuerte (PSI mayor a {_decimal(PSI_ALTO)}) que no venía de antes")):
+            if g.empty:
+                continue
+            top = g.groupby("variable")[["psi", *(["importancia"] if "importancia" in g.columns else [])]].max()
+            orden = top["psi"] * (top["importancia"].fillna(1) if "importancia" in top.columns else 1)
+            top = top.loc[orden.sort_values(ascending=False, kind="stable").index]
+            lista = ", ".join(f"{v} (PSI {_decimal(f['psi'])}"
+                              + (f", peso {_porcentaje(f['importancia'])})" if pd.notna(f.get("importancia")) else ")")
+                              for v, f in top.head(5).iterrows())
+            alerta(mes, "amarillo", tipo, etiqueta, f"{len(top)} variable{'s' if len(top) > 1 else ''} {texto}: {lista}")
 
     if contagio is not None and len(contagio):
         c = contagio[(contagio["estrategia"] == campeona) & (contagio["importancia_recientes"] >= CONTAGIO_ALTO)]

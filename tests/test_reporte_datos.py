@@ -3,7 +3,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from comun.features import BUSINESS_COLUMNS, BUSINESS_INPUTS
+from comun import config
+from comun.features import BUSINESS_COLUMNS, BUSINESS_INPUTS, CORRECTION_COLUMNS
 from pipeline import reporte_datos as rd
 from pipeline import reporte_metricas as rm
 
@@ -53,7 +54,7 @@ def test_las_variables_de_negocio_son_las_del_fe():
 def test_leer_arboles_dice_quien_lee_el_nulo_como_cero(tmp_path):
     """Contra un LightGBM de verdad: la columna sin nulos al entrenar lee un nulo como 0; la otra, no."""
     import lightgbm as lgb
-    rng = np.random.default_rng(12)
+    rng = np.random.default_rng(config.SEMILLA)
     X = pd.DataFrame({"sin_nulos": rng.normal(size=600), "con_nulos": rng.normal(size=600)})
     y = (X["sin_nulos"] + X["con_nulos"] > 0).astype(int)
     X.loc[:200, "con_nulos"] = np.nan
@@ -130,10 +131,44 @@ def test_salud_del_archivo_es_un_semaforo():
 
 
 def test_cuanto_se_movio_el_score():
-    rng = np.random.default_rng(12)
+    rng = np.random.default_rng(config.SEMILLA)
     p = rng.random(2000)
     s = pd.concat([pd.DataFrame({"foto_mes": m, "estrategia": "a", "probabilidad": q})
                    for m, q in ((201912, p), (202001, p), (202002, p ** 4))])
     t = rd.psi_score(s).set_index("foto_mes")
     assert t.loc[202001, "psi_mes_anterior"] == pytest.approx(0) and t.loc[202002, "psi_referencia"] > 0.25
     assert np.isnan(t.loc[201912, "psi_referencia"]) and np.isnan(t.loc[201912, "psi_mes_anterior"])
+
+
+# --- drift -------------------------------------------------------------------
+
+def test_psi_contra_la_referencia_guardada_es_el_de_drift():
+    """La referencia se guarda como bins y proporciones: tiene que dar lo mismo que drift.psi con los datos."""
+    from pipeline.drift import _proporciones, psi
+    rng = np.random.default_rng(config.SEMILLA)
+    x, y = rng.normal(size=3000), rng.normal(0.5, size=3000)
+    x[:100], y[:400] = np.nan, np.nan
+    bordes = np.unique(np.quantile(x[~np.isnan(x)], np.linspace(0, 1, 11)[1:-1]))
+    ref = {"v": {"bordes": bordes.tolist(), "proporciones": _proporciones(x, bordes).tolist(), "nulos": 100 / 3000}}
+    t = rd.drift_ajuste(pd.DataFrame({"v": y}), ref).iloc[0]
+    assert t["psi"] == pytest.approx(psi(x, y)) and t["nulos_actual"] == pytest.approx(400 / 3000)
+
+
+def test_la_referencia_saltea_los_meses_que_el_fe_anula(almacenes_tmp):
+    """mrentabilidad llegó en cero en 201905 y el FE la anula: ese mes no puede sumarle nulos a la referencia."""
+    al = almacenes_tmp
+    columnas = [*CORRECTION_COLUMNS]
+    for mes in (201904, 201905):
+        df = pd.DataFrame({c: np.arange(1.0, 101.0) for c in columnas}).assign(numero_de_cliente=range(100), foto_mes=mes)
+        if mes == 201905:
+            df["mrentabilidad"] = 0.0
+        rd._escribir(al.datos, f"historia/reparado/foto_mes={mes}/data.parquet", df)
+    ref = rd.referencia_ajuste(al, [201904, 201905])
+    assert ref["mrentabilidad"]["nulos"] == 0 and len(ref["mrentabilidad"]["bordes"]) == 9
+    assert max(ref["mactivos_margen"]["bordes"]) < 0  # con el signo que ve el modelo
+
+
+def test_la_importancia_se_suma_por_columna_de_origen():
+    info = _info(importancia={"a": 0.3, "a_lag_1": 0.2, "balance_net": 0.5})
+    t = rd.importancia({"s": info}).set_index("variable")["importancia"]
+    assert t.to_dict() == {"a": pytest.approx(0.5), "mpasivos_margen": 0.25, "mactivos_margen": 0.25}

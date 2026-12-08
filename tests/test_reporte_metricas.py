@@ -50,7 +50,37 @@ def test_recurrentes_no_se_alertan():
     a = rm.alertas(pd.DataFrame(columns=["foto_mes", "paso", "segundos"]), _reparaciones([]), m,
                    pd.DataFrame(columns=["foto_mes", "estrategia", "p50"]), pd.DataFrame(), "s", TIEMPO)
     drift = a[a["tipo"] == "drift"].set_index("foto_mes")["mensaje"]
-    assert "v" in drift[202001] and 202002 not in drift.index and "w (0.90)" in drift[202003]
+    assert "v" in drift[202001] and 202002 not in drift.index and "w (PSI 0,90)" in drift[202003]
+
+
+def test_drift_se_ordena_por_lo_que_pesa_y_saca_las_fechas():
+    filas = [(202001, "201912", "vieja", 5.0)] + [(202001, "mes_anterior", v, p) for v, p in
+                                                  (("pesa", 0.5), ("casi_nada", 9.0), ("Visa_fultimo_cierre", 6.8))]
+    ajuste = _drift([(202001, "ajuste", "pesa", 0.4)])
+    importancia = pd.DataFrame({"estrategia": "s", "variable": ["pesa", "casi_nada"], "importancia": [0.10, 0.001]})
+    d = rm.preparar_drift(_drift(filas), ajuste, importancia, "s")
+    assert set(d["contra"]) == {"mes_anterior", "ajuste"}  # la de los meses de ajuste reemplaza a 201912
+    assert set(d["variable"]) == {"pesa", "casi_nada"}
+    assert d.sort_values("prioridad")["variable"].iloc[-1] == "pesa"
+    m = rm.marcar_parciales(rm.marcar_recurrentes(rm.marcar_artefactos(d, _reparaciones([]))), _reparaciones([]))
+    a = rm.alertas(pd.DataFrame(columns=["foto_mes", "paso", "segundos"]), _reparaciones([]), m,
+                   pd.DataFrame(columns=["foto_mes", "estrategia", "p50"]), pd.DataFrame(), "s", TIEMPO)
+    assert len(a) == 1 and "pesa (PSI 0,50, peso 10,0%)" in a["mensaje"].iloc[0] and "casi_nada" not in a["mensaje"].iloc[0]
+
+
+def test_una_variable_de_la_familia_rota_no_es_drift_real():
+    rotas = _reparaciones([(202006, c) for c in ("catm_trx", "ccajas_consultas", "ccheques_emitidos")])
+    d = _drift([(202006, "mes_anterior", "ctrx_quarter", 0.87), (202006, "mes_anterior", "cliente_edad", 0.9),
+                (202006, "mes_anterior", "catm_trx", 18.4), (202005, "mes_anterior", "ctrx_quarter", 0.5),
+                # ya venía alta contra el ajuste y este mes no saltó: no es una rotura de este archivo
+                (202006, "ajuste", "chomebanking_transacciones", 1.1),
+                (202006, "mes_anterior", "chomebanking_transacciones", 0.01)])
+    m = rm.marcar_parciales(rm.marcar_recurrentes(rm.marcar_artefactos(d, rotas)), rotas)
+    assert m["rotura_parcial"].tolist() == [True] + [False] * 5
+    a = rm.alertas(pd.DataFrame(columns=["foto_mes", "paso", "segundos"]), rotas, m,
+                   pd.DataFrame(columns=["foto_mes", "estrategia", "p50"]), pd.DataFrame(), "s", TIEMPO)
+    junio = a[a["foto_mes"] == 202006].set_index("tipo")["mensaje"]
+    assert "ctrx_quarter" in junio["rotura_parcial"] and "ctrx_quarter" not in junio["drift"]
 
 
 # --- alertas -----------------------------------------------------------------
