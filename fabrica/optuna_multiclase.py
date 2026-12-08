@@ -23,7 +23,10 @@ lista para copiar a referencia/recetas_2019.json (a mano, con commit: la etapa n
 
 Correr: python -m fabrica optuna_multiclase [--trials N] [--rondas-max N]   (los dos, para pruebas)
 """
+import argparse
+import io
 import json
+import tempfile
 import time
 from pathlib import Path
 
@@ -33,9 +36,12 @@ import optuna
 import pandas as pd
 
 from comun import config
+from comun.almacen import almacenes_desde_entorno
+from comun.catalogo import cargar_modelo
 from comun.ganancia import ganancia_acumulada
 from fabrica import comparar_2019 as comparar
 from pipeline.estrategias.multiclase_lgbm import a_probabilidad
+from pipeline.estrategias.promedio_lgbm import _archivos_por_semilla
 
 N_TRIALS = 60
 N_DESEMPATE = 5
@@ -46,6 +52,7 @@ SEMILLA_BUSQUEDA = config.SEMILLAS_BASE[0]
 SEMILLAS_DESEMPATE = config.SEMILLAS_BASE[1:4]  # distintas de la de búsqueda: no premian la suerte
 CARPETA = "fabrica/optuna_multiclase/"
 RECETA_BASE = "multiclase"
+REFERENCIA = "mc_lgbm@v1"  # el modelo contra el que se mide el tiempo de puntuar
 
 # Los rangos del diseño. Los de LightGBM salen del Optuna de Pedro, con dos cambios: el hessiano
 # mínimo se abre hacia abajo (en multiclase los hessianos por clase son más chicos) y el bagging no
@@ -170,8 +177,12 @@ def buscar(al, datos: dict[int, pd.DataFrame], ref_s: float, tmp: Path, n_trials
     estudio = optuna.create_study(study_name=ESTUDIO, storage=storage, direction="maximize", load_if_exists=True)
     for t in estudio.get_trials(deepcopy=False, states=[optuna.trial.TrialState.RUNNING]):
         storage.set_trial_state_values(t._trial_id, optuna.trial.TrialState.FAIL)  # quedó a medias
-    if not estudio.trials:
-        estudio.enqueue_trial(valores_actuales())  # el trial 0: la receta de hoy
+    # La receta de hoy va primero (trial 0). Si ese trial falló, se vuelve a encolar: el
+    # desempate la necesita terminada como referencia.
+    actual = valores_actuales()
+    if not any(t.params == actual for t in estudio.get_trials(
+            states=[optuna.trial.TrialState.COMPLETE, optuna.trial.TrialState.WAITING])):
+        estudio.enqueue_trial(actual)
     X_sel = datos[comparar.MES_SELECCION].drop(columns=[config.CLASE])
 
     def objetivo(trial: optuna.Trial) -> float:
@@ -180,6 +191,7 @@ def buscar(al, datos: dict[int, pd.DataFrame], ref_s: float, tmp: Path, n_trials
         modelo, mejor, ganancia = entrenar_trial(datos, receta, SEMILLA_BUSQUEDA, rondas_max)
         segundos = tiempo_puntuar(modelo, X_sel)
         trial.set_user_attr("best_iter", mejor)
+        trial.set_user_attr("receta_actual", trial.params == valores_actuales())
         trial.set_user_attr("segundos_entrenar", time.perf_counter() - t0)
         trial.set_user_attr("segundos_puntuar", segundos)
         trial.set_user_attr("razon_tiempo", segundos / ref_s)
@@ -197,3 +209,95 @@ def buscar(al, datos: dict[int, pd.DataFrame], ref_s: float, tmp: Path, n_trials
         finally:
             al.datos.subir(db, remoto)  # también si falló: el trial queda FAIL y no se repite
     return estudio
+
+
+def candidatos(estudio: optuna.Study, n: int = N_DESEMPATE) -> list[int]:
+    """Los trials que van al desempate: los `n` terminados con más ganancia entre los que cumplen el
+    límite de tiempo, y el de la receta de hoy siempre, como referencia (normalmente el trial 0).
+    Si ninguno cumple, queda solo el de la receta de hoy."""
+    terminados = estudio.get_trials(states=[optuna.trial.TrialState.COMPLETE])
+    cumplen = [t for t in terminados if t.user_attrs["restriccion"] <= 0]
+    elegidos = [t.number for t in sorted(cumplen, key=lambda t: (-t.value, t.number))[:n]]
+    actual = [t.number for t in terminados if t.user_attrs.get("receta_actual")][:1]
+    return elegidos + [a for a in actual if a not in elegidos]
+
+
+def desempatar(al, datos: dict[int, pd.DataFrame], estudio: optuna.Study, cand: list[int]) -> pd.DataFrame:
+    """Re-entrena cada candidato con SEMILLAS_DESEMPATE (sus rondas fijas, las de la búsqueda) y mide
+    la ganancia máxima en 201909 del promedio de sus modelos: el ensamble, como en producción.
+    Cada modelo deja sus predicciones de 201909 como checkpoint (un corte del spot no lo repite)."""
+    clase = datos[comparar.MES_SELECCION][config.CLASE]
+    X_sel = datos[comparar.MES_SELECCION].drop(columns=[config.CLASE])
+    filas = []
+    for n in cand:
+        t = estudio.trials[n]
+        receta = receta_del_trial(optuna.trial.FixedTrial(t.params))
+        q = receta["entrenamiento"]["continua_conservada"]
+        preds = []
+        for s in SEMILLAS_DESEMPATE:
+            rel = f"{CARPETA}desempate/trial={n}/seed={s}.parquet"
+            if not al.datos.existe(rel):
+                modelo = comparar.entrenar([datos[m] for m in comparar.MESES_AJUSTE], receta, s, t.user_attrs["best_iter"])
+                comparar._escribir(al.datos, rel, pd.DataFrame({"p": a_probabilidad(modelo.predict(X_sel), q)}))
+                print(f"[desempate] trial {n}, semilla {s}", flush=True)
+            preds.append(comparar._leer(al.datos, rel)["p"].to_numpy())
+        filas.append({"trial": n, "ganancia_busqueda": t.value,
+                      "ganancia_desempate": float(ganancia_acumulada(clase.to_numpy(), np.mean(preds, axis=0)).max()),
+                      "best_iter": t.user_attrs["best_iter"], "razon_tiempo": t.user_attrs["razon_tiempo"]})
+    return pd.DataFrame(filas)
+
+
+def _referencia(al, X_sel: pd.DataFrame, tmp: Path) -> float:
+    """Segundos que tarda UN modelo de mc_lgbm@v1 en puntuar 201909 en esta máquina."""
+    man, rutas = cargar_modelo(al.modelos, REFERENCIA, tmp / "referencia")
+    por_semilla = _archivos_por_semilla(rutas)
+    modelo = lgb.Booster(model_file=str(por_semilla[min(por_semilla)]))
+    return tiempo_puntuar(modelo, X_sel[man.features])
+
+
+def optuna_multiclase(al, n_trials: int = N_TRIALS, rondas_max: int = RONDAS_MAX) -> dict:
+    """La etapa completa (ver el docstring del módulo). Si ya terminó, devuelve el resumen guardado."""
+    if al.datos.existe(CARPETA + "resumen.json"):
+        return json.loads(al.datos.leer_bytes(CARPETA + "resumen.json"))
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        receta_base = _receta_base()
+        # 201910 se descarta acá mismo: la etapa no lo ve (queda limpio para comparar_2019).
+        datos = {m: X for m, X in comparar.matrices(al, receta_base["modelo"], tmp / "historia").items()
+                 if m != comparar.MES_TEST}
+        if sorted(datos) != [*comparar.MESES_AJUSTE, comparar.MES_SELECCION]:
+            raise ValueError(f"meses inesperados: {sorted(datos)}")
+        ref_s = _referencia(al, datos[comparar.MES_SELECCION].drop(columns=[config.CLASE]), tmp)
+        print(f"[optuna] referencia {REFERENCIA}: {ref_s:.2f} s por modelo en 201909", flush=True)
+        estudio = buscar(al, datos, ref_s, tmp / "estudio", n_trials, rondas_max)
+        cand = candidatos(estudio)
+        tabla = desempatar(al, datos, estudio, cand)
+    ganador = int(tabla.sort_values(["ganancia_desempate", "trial"], ascending=[False, True]).iloc[0]["trial"])
+    t = estudio.trials[ganador]
+    receta = receta_del_trial(optuna.trial.FixedTrial(t.params)) | {"rondas": t.user_attrs["best_iter"]}
+    cumplen = sum(x.user_attrs["restriccion"] <= 0 for x in estudio.get_trials(states=[optuna.trial.TrialState.COMPLETE]))
+    resumen = {"ganador": ganador, "receta": receta, "ref_s": ref_s, "n_trials": n_trials,
+               "trials_que_cumplen_el_limite": cumplen, "semillas_desempate": SEMILLAS_DESEMPATE,
+               "desempate": tabla.to_dict("records"),
+               "nota": ("ningún trial cumplió el límite de tiempo: el desempate es solo con la receta de hoy"
+                        if not any(estudio.trials[c].user_attrs["restriccion"] <= 0 for c in cand) else "")}
+    buf = io.BytesIO()
+    estudio.trials_dataframe().to_csv(buf, index=False)
+    al.datos.escribir_bytes(CARPETA + "trials.csv", buf.getvalue())
+    datos_json = json.dumps(resumen, indent=1, default=lambda x: x.item() if hasattr(x, "item") else str(x))
+    al.datos.escribir_bytes(CARPETA + "resumen.json", datos_json.encode())
+    print(f"[optuna] ganador: trial {ganador}\n{tabla.to_string(index=False)}", flush=True)
+    return json.loads(datos_json)
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--trials", type=int, default=N_TRIALS, help="solo para pruebas")
+    p.add_argument("--rondas-max", type=int, default=RONDAS_MAX, help="solo para pruebas")
+    args = p.parse_args(argv)
+    optuna_multiclase(almacenes_desde_entorno(), args.trials, args.rondas_max)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

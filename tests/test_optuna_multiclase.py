@@ -111,3 +111,60 @@ def test_retomar_despues_de_un_corte_propone_lo_mismo(mundo_t8, datos_chicos, tm
     cortada = o.buscar(mundo_t8.al, datos_chicos, ref_s=1.0, tmp=tmp_path / "c", n_trials=4, rondas_max=5)
     assert any(t.state == optuna.trial.TrialState.FAIL for t in cortada.trials)
     assert [t.params for t in _completos(cortada)] == [t.params for t in _completos(entera)]
+
+
+def _estudio_en_memoria(trials):
+    """Un estudio con trials ya terminados: (ganancia, restriccion) por trial, numerados en orden.
+    El trial 0 es la receta de hoy."""
+    s = optuna.create_study(direction="maximize")
+    for i, (valor, restriccion) in enumerate(trials):
+        s.add_trial(optuna.trial.create_trial(value=valor, user_attrs={"restriccion": restriccion, "receta_actual": i == 0}))
+    return s
+
+
+def test_trial_lento_no_va_al_desempate():
+    # trial 0 = la receta de hoy (peor); el 1 es el mejor pero lento; 2 y 3 cumplen.
+    s = _estudio_en_memoria([(10, -0.1), (99, 0.5), (50, -0.2), (60, 0.0)])
+    assert o.candidatos(s, n=2) == [3, 2, 0]
+
+
+def test_si_ninguno_cumple_el_desempate_es_solo_el_trial_0():
+    s = _estudio_en_memoria([(10, 0.4), (99, 0.5)])
+    assert o.candidatos(s, n=5) == [0]
+
+
+def test_etapa_completa_y_reanudable(mundo_t8, monkeypatch):
+    from fabrica import entrenar_multiclase
+    _sin_estudio(mundo_t8.al)
+    entrenar_multiclase.entrenar_multiclase(mundo_t8.al, "v1", config.SEMILLAS_BASE[:1], rondas=3)  # la referencia
+    vistos = []
+    original = o.entrenar_trial
+    monkeypatch.setattr(o, "entrenar_trial", lambda datos, *a, **k: (vistos.append(sorted(datos)), original(datos, *a, **k))[1])
+    r = o.optuna_multiclase(mundo_t8.al, n_trials=3, rondas_max=5)
+    assert r["receta"]["entrenamiento"]["objetivo"] == "multiclase" and r["receta"]["rondas"] >= 1
+    assert r["receta"]["params"]["objective"] == "multiclass" and r["ganador"] in [f["trial"] for f in r["desempate"]]
+    assert 0 in [f["trial"] for f in r["desempate"]]                 # la receta de hoy, siempre
+    assert vistos and all(comparar.MES_TEST not in ms for ms in vistos)  # 201910 no se usa
+    for f in r["desempate"]:
+        for s in o.SEMILLAS_DESEMPATE:
+            assert mundo_t8.al.datos.existe(f"{o.CARPETA}desempate/trial={f['trial']}/seed={s}.parquet")
+    assert mundo_t8.al.datos.existe(o.CARPETA + "trials.csv")
+    # Ya terminada: no entrena nada y devuelve el mismo resumen.
+    monkeypatch.setattr(o, "entrenar_trial", lambda *a, **k: pytest.fail("reentrenó"))
+    monkeypatch.setattr(o.comparar, "entrenar", lambda *a, **k: pytest.fail("reentrenó"))
+    assert o.optuna_multiclase(mundo_t8.al, n_trials=3, rondas_max=5) == r
+
+
+def test_si_la_receta_de_hoy_falla_se_vuelve_a_correr(mundo_t8, datos_chicos, tmp_path, monkeypatch):
+    """Si el trial con la receta de hoy falla (queda FAIL en el bucket), al retomar se vuelve a
+    encolar: el desempate necesita esa referencia terminada."""
+    _sin_estudio(mundo_t8.al)
+    original = o.entrenar_trial
+    monkeypatch.setattr(o, "entrenar_trial", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("spot")))
+    with pytest.raises(RuntimeError):
+        o.buscar(mundo_t8.al, datos_chicos, ref_s=1.0, tmp=tmp_path / "a", n_trials=2, rondas_max=5)
+    monkeypatch.setattr(o, "entrenar_trial", original)
+    s = o.buscar(mundo_t8.al, datos_chicos, ref_s=1.0, tmp=tmp_path / "b", n_trials=2, rondas_max=5)
+    actual = [t for t in _completos(s) if t.params == o.valores_actuales()]
+    assert len(actual) == 1 and actual[0].user_attrs["receta_actual"]
+    assert actual[0].number in o.candidatos(s, n=1)
