@@ -43,6 +43,7 @@ from pipeline.estrategias import cargar_estrategia, cortar, describir
 from pipeline.madurar import metricas_y_curvas
 from pipeline.reparar import reparar
 from pipeline.reporte import generar_reporte
+from pipeline.reporte_datos import tablas_del_reporte
 from pipeline.validar import leer_entrada, validar_entrada
 
 MES_REFERENCIA_DRIFT = 201912  # el último mes de la historia sembrada (2019)
@@ -338,6 +339,7 @@ def _reporte(ctx):
               "maduras": _leer_parquet(al.datos, "metricas/maduras.parquet"),
               "curvas": _leer_parquet(al.datos, "metricas/curvas.parquet"),
               "estrategias": _tabla_estrategias(ctx["cfg"])}
+    tablas |= tablas_del_reporte(al, ctx["todos_scores"], tablas["maduras"])
     destino = generar_reporte(tablas, ctx["trabajo"] / "reporte", ctx["cfg"].tiempo,
                               _avisos(ctx["cfg"])).parent
     for archivo in sorted(destino.iterdir()):

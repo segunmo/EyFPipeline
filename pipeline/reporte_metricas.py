@@ -9,7 +9,8 @@ campeona se cambia en produccion.yaml, y las estrategias se definen con 2019 (HA
 import numpy as np
 import pandas as pd
 
-from comun.meses import sumar_meses
+from comun import config
+from comun.meses import PRIMER_MES_PROHIBIDO, sumar_meses
 from pipeline.config_produccion import Tiempo
 from pipeline.drift import SUAVIZADO
 
@@ -248,6 +249,30 @@ def metricas_campania(t: pd.DataFrame) -> pd.DataFrame:
     return t
 
 
+def es_retroactivo(mes) -> bool:
+    """201911 y 201912 (ADR 0022): se puntuaron aparte, no son producción y caen en 2019, el año con
+    el que se definieron los modelos y los cortes. Nunca se suman con los meses productivos."""
+    return int(mes) < PRIMER_MES_PROHIBIDO
+
+
+def normalizar(maduras: pd.DataFrame) -> pd.DataFrame:
+    """Agrega la ganancia relativa a lo que el mes permitía ganar.
+
+    Un mes con pocas BAJA_2 gana poco aunque el modelo acierte igual (202002: 213 contra 521 en 202001).
+    - oráculo: enviarle a todas las BAJA_2 y a nadie más. Es inalcanzable, pero no depende del modelo.
+    - óptima: lo máximo que podía dar el ranking de esa estrategia con el mejor corte.
+    """
+    t = maduras.copy()
+    t["retroactivo"] = np.array([es_retroactivo(m) for m in t["foto_mes"]], dtype=bool)
+    t["prevalencia"] = t["bajas_2"] / t["clientes"].where(t["clientes"] > 0)
+    t["ganancia_oraculo"] = t["bajas_2"] * float(config.GANANCIA_ACIERTO)
+    t["ganancia_relativa_oraculo"] = t["ganancia_real"] / t["ganancia_oraculo"].where(t["ganancia_oraculo"] > 0)
+    t["ganancia_relativa_optima"] = t["ganancia_real"] / t["ganancia_optima"].where(t["ganancia_optima"] > 0)
+    if "auc_baja2" not in t.columns:
+        t["auc_baja2"] = np.nan
+    return t
+
+
 def meses_comunes(maduras: pd.DataFrame) -> list[int]:
     """Meses medidos que tienen TODAS las estrategias: los únicos que se pueden sumar y comparar."""
     if maduras.empty:
@@ -277,18 +302,19 @@ def comparar_estrategias(maduras: pd.DataFrame) -> tuple[pd.DataFrame, str]:
     comunes = meses_comunes(maduras)
     if not comunes:
         return pd.DataFrame(), "Todavía no hay ningún mes medido con todas las estrategias: no se pueden comparar."
-    m = maduras[maduras["foto_mes"].isin(comunes)]
+    m = normalizar(maduras[maduras["foto_mes"].isin(comunes)])
     maximo = m.groupby("foto_mes")["ganancia_real"].transform("max")
     lideres = m[m["ganancia_real"] == maximo]
     ganados = lideres[~lideres["foto_mes"].duplicated(keep=False)]["estrategia"].value_counts()
     t = (m.groupby("estrategia")
          .agg(meses=("foto_mes", "nunique"), clientes=("clientes", "sum"), bajas_2=("bajas_2", "sum"),
               envios=("envios", "sum"), aciertos=("aciertos", "sum"), ganancia_real=("ganancia_real", "sum"),
-              ganancia_optima=("ganancia_optima", "sum"), auc_medio=("auc", "mean"))
+              ganancia_optima=("ganancia_optima", "sum"), auc_medio=("auc", "mean"),
+              auc_baja2=("auc_baja2", "mean"))
          .join(ganados.rename("meses_ganados")).fillna({"meses_ganados": 0})
          .sort_values("ganancia_real", ascending=False).reset_index())
     t["meses_ganados"] = t["meses_ganados"].astype(int)
-    t = metricas_campania(t)
+    t = normalizar(metricas_campania(t).assign(foto_mes=max(comunes)))  # relativa = suma / suma, no el promedio
     if len(t) < 2:
         return t, ""
     lider, segunda = t.iloc[0], t.iloc[1]
@@ -318,12 +344,14 @@ def tabla_meses(totales: pd.Series, scores: pd.DataFrame, maduras: pd.DataFrame,
     producción (201911 y 201912 se puntúan aparte, ADR 0022: no tienen tiempo ni reparaciones).
     """
     s = scores[scores["estrategia"] == campeona].set_index("foto_mes")
-    m = maduras[maduras["estrategia"] == campeona].set_index("foto_mes")
+    m = metricas_campania(normalizar(maduras[maduras["estrategia"] == campeona])).set_index("foto_mes")
     t = pd.DataFrame({"foto_mes": sorted({int(x) for x in s.index} | {int(x) for x in totales.index})})
     mes = t["foto_mes"]
     t["envios"] = mes.map(s["envios"])
-    t["ganancia_real"] = mes.map(m["ganancia_real"]).astype(float)
-    t["auc"] = mes.map(m["auc"]).astype(float)
+    for columna in ("ganancia_real", "auc", "auc_baja2", "bajas_2", "captacion", "ganancia_oraculo", "ganancia_optima",
+                    "ganancia_relativa_oraculo", "ganancia_relativa_optima"):
+        t[columna] = mes.map(m[columna]).astype(float)
+    t["retroactivo"] = [es_retroactivo(x) for x in mes]
     t["cargado"] = mes.isin(totales.index)
     t["rotas"] = mes.map(reparaciones.groupby("foto_mes").size()).fillna(0).where(t["cargado"])
     t["segundos"] = mes.map(totales)

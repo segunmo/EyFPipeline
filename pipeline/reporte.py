@@ -116,7 +116,7 @@ border:1px solid var(--borde);border-left-width:6px}
 .hero.verde{border-left-color:var(--verde);background:#f1faf1}
 .hero .semaforo{font-size:15px;padding:7px 16px}
 /* KPIs */
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:12px;margin:4px 0 8px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));gap:12px;margin:4px 0 8px}
 .kpi{border:1px solid var(--borde);border-radius:12px;padding:12px 14px;background:#fcfcfb}
 .kpi-etiqueta{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--tenue)}
 .kpi-valor{font-size:24px;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums;margin-top:2px}
@@ -273,6 +273,11 @@ def _pct(x) -> str:
     return "—" if pd.isna(x) else f"{x:.1%}".replace(".", ",")
 
 
+def _pct2(x) -> str:
+    """Con dos decimales: la prevalencia es menor al 1 % y con uno solo no se distinguen los meses."""
+    return "—" if pd.isna(x) else f"{x:.2%}".replace(".", ",")
+
+
 def _dec(x, decimales: int = 3) -> str:
     """0.9543 → '0,954' (coma decimal)."""
     return "—" if pd.isna(x) else f"{x:.{decimales}f}".replace(".", ",")
@@ -320,7 +325,17 @@ def _referencia(ax, valor, etiqueta, color=TENUE, afuera=False):
             fontsize=7, color=color)
 
 
-def _lineas(ax, df, x, y, serie, titulo, lineas=None, log=False, campeona=""):
+def _franja_retroactivos(ax, meses) -> None:
+    """Fondo gris detrás de 201911 y 201912: están en el gráfico para comparar, pero no son producción."""
+    n = sum(rm.es_retroactivo(m) for m in meses)
+    if n:
+        ax.axvspan(-0.5, n - 0.5, color="#e4e3de", alpha=0.7, linewidth=0, zorder=0)
+        ax.set_xlim(-0.5, len(meses) - 0.5)
+        ax.text(n / 2 - 0.5, 0.02, "retroactivos", transform=ax.get_xaxis_transform(), ha="center", va="bottom",
+                fontsize=6, color=TINTA_2)
+
+
+def _lineas(ax, df, x, y, serie, titulo, lineas=None, log=False, campeona="", limites=None):
     """Una línea por serie con los meses como categorías ordenadas (aunque falten en alguna serie)."""
     meses = sorted(df[x].unique())
     posicion = {m: i for i, m in enumerate(meses)}
@@ -331,6 +346,9 @@ def _lineas(ax, df, x, y, serie, titulo, lineas=None, log=False, campeona=""):
         punteada = "óptim" in str(nombre) or orden.index(str(nombre)) >= len(SERIES)
         ax.plot([posicion[m] for m in g[x]], g[y], marker="o", label=str(nombre), color=colores[str(nombre)],
                 linestyle="--" if punteada else "-")
+    _franja_retroactivos(ax, meses)
+    if limites:
+        ax.set_ylim(*limites)
     for etiqueta, valor in (lineas or {}).items():
         _referencia(ax, valor, etiqueta, COLORES["rojo"] if etiqueta.startswith("límite") else TENUE)
     ax.set_xticks(range(len(meses)), [str(m) for m in meses], rotation=45)
@@ -372,6 +390,42 @@ def _estado_mes(c, f) -> _Html:
     return _Html(pastillas or _pill("verde", "SIN ALERTAS"))
 
 
+def _suma_meses(nombre: str, g: pd.DataFrame) -> list:
+    """La fila de totales de un grupo de meses, con las columnas de la tabla del resumen."""
+    real = g["ganancia_real"].sum()
+    return [_Html(f"<b>{nombre}</b>"), _entero(g["envios"].sum()), _Html(f"<b>{rm._millones(real)}</b>"),
+            _entero(g["bajas_2"].sum()), _pct(real / g["ganancia_oraculo"].sum()) if g["ganancia_oraculo"].sum() else "—",
+            _pct(real / g["ganancia_optima"].sum()) if g["ganancia_optima"].sum() else "—",
+            _dec(g["auc_baja2"].mean()), "", "", "suma de los meses medidos; el AUC es el promedio"]
+
+
+def _relativa(meses: pd.DataFrame) -> str:
+    """Ganancia relativa de la campeona por mes, al lado de cuántas BAJA_2 había para captar."""
+    g = meses[meses["medido"]]
+    if g.empty:
+        return ""
+    etiquetas, x = [str(m) for m in g["foto_mes"]], np.arange(len(g))
+    colores = [EJE if r else SERIES[0] for r in g["retroactivo"]]
+    fig, axs = plt.subplots(1, 4, figsize=(13, 2.6))
+    for ax, columna, titulo, formato in (
+            (axs[0], "bajas_2", "BAJA_2 que había en el mes", _entero),
+            (axs[1], "captacion", "A cuántas se les envió", _pct),
+            (axs[2], "ganancia_relativa_oraculo", "Ganancia: % del oráculo", _pct),
+            (axs[3], "ganancia_relativa_optima", "Ganancia: % de la óptima", _pct)):
+        barras = ax.bar(x, g[columna], width=0.6, color=colores)
+        ax.bar_label(barras, [formato(v) for v in g[columna]], fontsize=7, color=TINTA_2, padding=2)
+        ax.set_xticks(x, etiquetas, rotation=45)
+        ax.margins(y=0.18)
+        ax.set_yticks([])
+        ax.grid(False)
+        ax.set_title(titulo)
+    fig.tight_layout(w_pad=2)
+    return ("<h3>¿Ganó poco porque falló o porque había pocas bajas?</h3>" + _png(fig)
+            + _nota("Si la proporción de bajas captadas se mantiene, el modelo no falló: había menos para captar, y los "
+                    "envíos son fijos, así que pesan más. <b>Oráculo</b>: enviarle solo a las BAJA_2 del mes. <b>Óptima</b>: el mejor corte posible con el "
+                    "ranking del modelo. En gris, los retroactivos."))
+
+
 def _resumen(c) -> str:
     totales, meses, tiempo, alertas = c["totales"], c["meses"], c["tiempo"], c["alertas"]
     if totales.empty:
@@ -381,15 +435,16 @@ def _resumen(c) -> str:
     segundos = float(totales[ultimo])
     uso = segundos / tiempo.limite_s
     envios = meses.loc[meses["foto_mes"] == ultimo, "envios"].iloc[0]
-    medidos = meses[meses["medido"]]
+    medidos = meses[meses["medido"] & ~meses["retroactivo"]]  # la ganancia de producción: desde 202001
     tarjetas = []
     if len(medidos):
         u = medidos.iloc[-1]
         tarjetas += [
             dict(etiqueta="Ganancia acumulada", valor=rm._millones(medidos["ganancia_real"].sum()),
-                 detalle=f"{len(medidos)} meses medidos ({int(medidos['foto_mes'].iloc[0])}–{int(u['foto_mes'])})"),
+                 detalle=f"producción, {len(medidos)} meses medidos ({int(medidos['foto_mes'].iloc[0])}–"
+                         f"{int(u['foto_mes'])})"),
             dict(etiqueta=f"Último medido: {int(u['foto_mes'])}", valor=rm._millones(u["ganancia_real"]),
-                 detalle=f"AUC {_dec(u['auc'])}")]
+                 detalle=f"{_pct(u['ganancia_relativa_optima'])} de la óptima, con {_entero(u['bajas_2'])} BAJA_2")]
     else:
         tarjetas.append(dict(etiqueta="Ganancia acumulada", valor="—", detalle=SIN_CLASE))
     tarjetas += [
@@ -407,22 +462,28 @@ def _resumen(c) -> str:
         "Ganancia": _html_col(rm._millones(f.ganancia_real) if f.medido
                               else f"<span class='espera'>se mide al cargar {f.se_mide_con}</span>"
                               for f in meses.itertuples(index=False)),
-        "AUC": meses["auc"].map(_dec),
+        "BAJA_2 del mes": meses["bajas_2"].map(_entero),
+        "% del oráculo": meses["ganancia_relativa_oraculo"].map(_pct),
+        "% de la óptima": meses["ganancia_relativa_optima"].map(_pct),
+        "AUC BAJA_2": meses["auc_baja2"].map(_dec),
         "Var. rotas": meses["rotas"].map(_entero),
         "Tiempo": ["—" if pd.isna(s) else rm._mmss(s) for s in meses["segundos"]],
         "Estado": _html_col(_estado_mes(c, f) for f in meses.itertuples(index=False))})
-    if len(medidos):
-        suma = [_Html("<b>Medidos</b>"), _entero(medidos["envios"].sum()),
-                _Html(f"<b>{rm._millones(medidos['ganancia_real'].sum())}</b>"),
-                _dec(medidos["auc"].mean()), "", "", "suma; el AUC es el promedio"]
+    retro = meses[meses["medido"] & meses["retroactivo"]]
+    sumas = [_suma_meses(nombre, g) for nombre, g in (("Producción", medidos), ("Retroactivos", retro)) if len(g)]
+    if sumas:
         # dtype=object en las dos partes: si no, pandas pasa todo a `str` y _Html sale escapado
-        vista = pd.concat([vista.astype(object), pd.DataFrame([suma], columns=vista.columns, dtype=object)])
+        vista = pd.concat([vista.astype(object), pd.DataFrame(sumas, columns=vista.columns, dtype=object)])
     ultimo_medido = int(medidos["foto_mes"].iloc[-1]) if len(medidos) else None
     abiertas = alertas[(alertas["foto_mes"] == ultimo)
                        | ((alertas["tipo"] == "corte") & (alertas["foto_mes"] == ultimo_medido))]
     anteriores = alertas.drop(abiertas.index)
+    nota = _nota("201911 y 201912 son <b>retroactivos</b>: no hubo campaña y caen en 2019, el año con el que se "
+                 "definieron los modelos y los cortes. Van aparte y no se suman.") if meses["retroactivo"].any() else ""
     return (hero + _kpis(tarjetas) + f"<h3>Todos los meses, campeona {escape(c['campeona'])}</h3>"
-            + _tabla(vista, derecha=("Envíos", "Ganancia", "AUC", "Var. rotas", "Tiempo"))
+            + _tabla(vista, derecha=("Envíos", "Ganancia", "BAJA_2 del mes", "% del oráculo", "% de la óptima",
+                                     "AUC BAJA_2", "Var. rotas", "Tiempo"))
+            + nota + _relativa(meses)
             + "<h3>Alertas abiertas y qué hacer</h3>" + _alertas_html(abiertas, "Ninguna alerta")
             + (_plegable(f"Alertas de meses anteriores ({len(anteriores)})", _alertas_html(anteriores, "Ninguna"))
                if len(anteriores) else ""))
@@ -431,42 +492,54 @@ def _resumen(c) -> str:
 def _vista_campania(df: pd.DataFrame) -> pd.DataFrame:
     """Las columnas de una campaña, con nombres y formatos para leer (por mes o acumulado)."""
     return pd.DataFrame({
-        "Envíos": df["envios"].map(_entero), "Aciertos (BAJA_2)": df["aciertos"].map(_entero),
+        "Envíos": df["envios"].map(_entero), "BAJA_2": df["bajas_2"].map(_entero),
+        "Aciertos": df["aciertos"].map(_entero),
         "Precisión": df["precision"].map(_pct), "Bajas captadas": df["captacion"].map(_pct),
         "Lift": df["lift"].map(lambda x: _dec(x, 1)), "Ganancia": df["ganancia_real"].map(rm._millones),
-        "Ganancia por envío": df["ganancia_por_envio"].map(_entero)}, index=df.index)
+        "% del oráculo": df["ganancia_relativa_oraculo"].map(_pct),
+        "% de la óptima": df["ganancia_relativa_optima"].map(_pct)}, index=df.index)
 
 
 def _resultados(c) -> str:
     maduras, campeona = c["maduras"], c["campeona"]
     if maduras.empty:
         return _vacio(f"{SIN_CLASE}: la ganancia de un mes se conoce dos meses después")
-    comparacion, texto = rm.comparar_estrategias(maduras)
+    productivas = maduras[~maduras["retroactivo"]]
+    comparacion, texto = rm.comparar_estrategias(productivas)
     html = _nota(escape(texto), "lectura") if texto else ""
     datos = maduras.assign(real=maduras["ganancia_real"] / 1e6).sort_values("foto_mes")
-    comunes = datos[datos["foto_mes"].isin(rm.meses_comunes(maduras))].copy()
+    comunes = datos[datos["foto_mes"].isin(rm.meses_comunes(productivas))].copy()
     comunes["acumulada"] = comunes.groupby("estrategia")["real"].cumsum()
     paneles = [dict(df=datos, x="foto_mes", y="real", serie="estrategia", titulo="Ganancia por mes (M)",
                     campeona=campeona)]
     if len(comunes):
         paneles.append(dict(df=comunes, x="foto_mes", y="acumulada", serie="estrategia",
-                            titulo="Ganancia acumulada (M)", campeona=campeona))
-    paneles.append(dict(df=datos, x="foto_mes", y="auc", serie="estrategia", titulo="AUC por mes", campeona=campeona))
+                            titulo="Acumulada en producción (M)", campeona=campeona))
+    auc = "auc_baja2" if datos["auc_baja2"].notna().any() else "auc"
+    # Eje desde 0,90 (o menos): con el automático, una diferencia de 0,005 parece un abismo
+    paneles.append(dict(df=datos, x="foto_mes", y=auc, serie="estrategia", campeona=campeona,
+                        titulo="AUC por mes (BAJA_2)" if auc == "auc_baja2" else "AUC por mes (BAJA_1 y BAJA_2)",
+                        limites=(min(0.90, float(datos[auc].min()) - 0.01), 1.0)))
     html += _paneles(paneles)
-    derecha = ("Meses", "Envíos", "Aciertos (BAJA_2)", "Precisión", "Bajas captadas", "Lift", "Ganancia",
-               "Ganancia por envío", "AUC", "AUC medio", "Meses ganados")
+    derecha = ("Meses", "Envíos", "BAJA_2", "Aciertos", "Precisión", "Bajas captadas", "Lift", "Ganancia",
+               "% del oráculo", "% de la óptima", "Prevalencia", "Ganancia por envío", "AUC BAJA_2",
+               "AUC BAJA_1 y BAJA_2", "Meses ganados")
     if len(comparacion):
         vista = _vista_campania(comparacion)
         vista.insert(0, "Estrategia", _html_col(_nombre_estrategia(e, campeona) for e in comparacion["estrategia"]))
         vista.insert(1, "Meses", comparacion["meses"].astype(str))
-        vista["AUC medio"] = comparacion["auc_medio"].map(_dec)
+        vista["AUC BAJA_2"] = comparacion["auc_baja2"].map(_dec)
         vista["Meses ganados"] = comparacion["meses_ganados"].astype(str)
-        html += "<h3>Acumulado por estrategia</h3>" + _tabla(vista, derecha=derecha)
+        html += "<h3>Acumulado por estrategia, solo producción</h3>" + _tabla(vista, derecha=derecha)
     por_mes = rm.metricas_campania(maduras.sort_values(["foto_mes", "estrategia"]).reset_index(drop=True))
     vista = _vista_campania(por_mes)
     vista.insert(0, "Mes", por_mes["foto_mes"].astype(str))
     vista.insert(1, "Estrategia", por_mes["estrategia"])
-    vista["AUC"] = por_mes["auc"].map(_dec)
+    vista["Prevalencia"] = [_pct2(x) for x in por_mes["prevalencia"]]
+    vista["Ganancia por envío"] = por_mes["ganancia_por_envio"].map(_entero)
+    vista["AUC BAJA_2"] = por_mes["auc_baja2"].map(_dec)
+    vista["AUC BAJA_1 y BAJA_2"] = por_mes["auc"].map(_dec)
+    vista["Mes"] = [f"{m} (retroactivo)" if r else str(m) for m, r in zip(por_mes["foto_mes"], por_mes["retroactivo"])]
     return html + _plegable("Detalle mes por mes y estrategia", _tabla(vista, derecha=derecha))
 
 
@@ -550,12 +623,12 @@ def _corte(c) -> str:
     if maduras.empty:
         return _vacio(SIN_CLASE)
     perdida = rm.perdida_corte(maduras)
-    camp = perdida[perdida["estrategia"] == campeona]
+    camp = perdida[(perdida["estrategia"] == campeona) & ~perdida["retroactivo"]]
     html = _nota("El óptimo es la cantidad de envíos que más hubiera ganado. Se conoce recién con la clase: sirve para "
                  "medir la regla de corte, no para decidir los envíos de un mes.")
     if len(camp):
         peor = camp.loc[camp["gap_ganancia"].idxmax()]
-        html += _nota(f"Por el corte, <b>{escape(campeona)}</b> dejó de ganar "
+        html += _nota(f"Por el corte, <b>{escape(campeona)}</b> dejó de ganar en producción "
                       f"<b>{rm._millones(camp['gap_ganancia'].sum())}</b> en {len(camp)} meses "
                       f"({_pct(camp['gap_ganancia'].sum() / camp['ganancia_optima'].sum())} de la óptima). "
                       f"El peor mes es {int(peor['foto_mes'])}: {rm._millones(peor['gap_ganancia'])}, por "
@@ -672,8 +745,13 @@ def _definiciones(c) -> str:
         ("Precisión", "de los enviados, qué parte eran BAJA_2"),
         ("Bajas captadas", "de todos los BAJA_2 del mes, a qué parte se le envió"),
         ("Lift", "cuántas veces mejor que enviarle a la misma cantidad de clientes elegidos al azar"),
-        ("AUC", "qué tan bien ordena el modelo, sin importar el corte (1 es perfecto; 0,5 es azar). "
-                "Positivos: BAJA_1 y BAJA_2, los mismos con los que se entrenó"),
+        ("BAJA_2 del mes y prevalencia", "cuántas había para captar, y qué parte de los clientes eran"),
+        ("% del oráculo", "ganancia / (BAJA_2 del mes × " + _entero(config.GANANCIA_ACIERTO) + "): contra enviarles solo "
+                          "a ellas. Permite comparar meses con muchas y con pocas bajas"),
+        ("% de la óptima", "ganancia / la máxima que daba el ranking de esa estrategia con el mejor corte"),
+        ("AUC BAJA_2", "qué tan bien ordena el modelo a las BAJA_2, las que paga la campaña, sin importar el corte "
+                       "(1 es perfecto; 0,5 es azar). Es la principal"),
+        ("AUC BAJA_1 y BAJA_2", "la misma medida con los positivos del entrenamiento. Es secundaria: suele dar más alta"),
         ("Campeona", "la estrategia que define output/churn_<mes>.csv. Las demás corren en paralelo para comparar"),
         ("Retroactivo", "201911 y 201912: los modelos no los vieron y se puntuaron aparte, para tener más meses "
                         "medidos. No hubo envíos reales, ni tiempo, ni reparaciones")]
@@ -734,9 +812,10 @@ def _cabecera(c) -> str:
         detalle = "sin meses procesados"
     else:
         # el último mes y no la hora: el reporte es idempotente, dos corridas dan el mismo archivo
-        n_maduros = maduras["foto_mes"].nunique() if len(maduras) else 0
+        n_maduros = maduras.loc[~maduras["retroactivo"], "foto_mes"].nunique()
+        n_retro = maduras.loc[maduras["retroactivo"], "foto_mes"].nunique()
         detalle = (f"Último mes procesado: <b>{int(totales.index.max())}</b> · {len(totales)} meses cargados · "
-                   f"{n_maduros} con la ganancia ya medida")
+                   f"{n_maduros} con la ganancia ya medida" + (f" · {n_retro} retroactivos aparte" if n_retro else ""))
     return f"<header class='pagina'><h1>Pipeline churn — reporte acumulativo</h1><p>{detalle}</p></header>"
 
 
@@ -746,6 +825,16 @@ def _avisos(avisos: list[str]) -> str:
         return ""
     items = "".join(f"<li>{escape(a)}</li>" for a in avisos)
     return f"<div class='pendiente'><b>PENDIENTE</b><ul>{items}</ul></div>"
+
+
+def _no_disponible(c) -> str:
+    """Las tablas del reporte que no se pudieron calcular. El mes es válido igual: su salida no depende de esto."""
+    t = c["no_disponible"]
+    if t.empty:
+        return ""
+    items = "".join(f"<li><b>{escape(f.tabla)}</b>: {escape(str(f.motivo))}</li>" for f in t.itertuples(index=False))
+    return (f"<div class='pendiente'><b>NO DISPONIBLE</b> en este reporte (los envíos del mes son válidos igual)"
+            f"<ul>{items}</ul></div>")
 
 
 # --- Entrada -----------------------------------------------------------------
@@ -763,6 +852,7 @@ def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiem
                     avisos: list[str] | None = None) -> Path:
     destino = Path(destino)
     destino.mkdir(parents=True, exist_ok=True)
+    tablas = tablas | {"maduras": rm.normalizar(tablas["maduras"])}
     corridas, reparaciones, maduras = tablas["corridas"], tablas["reparaciones"], tablas["maduras"]
     campeona = _campeona(tablas)
     drift_marcado = rm.marcar_recurrentes(rm.marcar_artefactos(tablas["drift"], reparaciones))
@@ -775,6 +865,7 @@ def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiem
         "estrategias": tablas.get("estrategias", pd.DataFrame()),
         "scores": tablas["scores"], "solapamiento": tablas["solapamiento"], "maduras": maduras,
         "curvas": tablas.get("curvas", pd.DataFrame(columns=COLUMNAS_CURVA)),
+        "no_disponible": tablas.get("no_disponible", pd.DataFrame(columns=["tabla", "motivo"])),
     }
     contexto["meses"] = rm.tabla_meses(contexto["totales"], tablas["scores"], maduras, reparaciones, campeona)
     # Las tablas que llegan y las derivadas, como CSV al lado (para quien quiera mirarlas en Excel)
@@ -787,7 +878,7 @@ def generar_reporte(tablas: dict[str, pd.DataFrame], destino: Path, tiempo: Tiem
     html = ("<!doctype html><html lang='es'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>Pipeline churn — reporte</title><style>{CSS}</style></head><body>"
-            f"{_menu(contexto)}<main>{_cabecera(contexto)}{_avisos(avisos or [])}{cuerpo}</main></body></html>")
+            f"{_menu(contexto)}<main>{_cabecera(contexto)}{_avisos(avisos or [])}{_no_disponible(contexto)}{cuerpo}</main></body></html>")
     ruta = destino / "index.html"
     ruta.write_text(html, encoding="utf-8")
     return ruta

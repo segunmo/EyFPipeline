@@ -155,6 +155,31 @@ def test_un_empate_no_es_un_mes_ganado():
     assert t.set_index("estrategia")["meses_ganados"].to_dict() == {"a": 1, "b": 0}
 
 
+def test_ganancia_relativa():
+    """Un mes con pocas BAJA_2 no es una falla: se mide contra lo que se podía ganar."""
+    m = rm.normalizar(_maduras([300e6], [150e6], optima=300e6).assign(foto_mes=[202001, 201912]))
+    assert m["ganancia_oraculo"].tolist() == [900 * 1_072_500] * 2
+    assert m["ganancia_relativa_oraculo"].iloc[0] == pytest.approx(300e6 / (900 * 1_072_500))
+    assert m["ganancia_relativa_optima"].tolist() == [1.0, 0.5]
+    assert m["prevalencia"].iloc[0] == pytest.approx(900 / 150_000)
+    assert m["retroactivo"].tolist() == [False, True]
+    sin_bajas = rm.normalizar(_maduras([0.0], [0.0], optima=0.0).assign(bajas_2=0))
+    assert sin_bajas["ganancia_relativa_oraculo"].isna().all() and sin_bajas["ganancia_relativa_optima"].isna().all()
+
+
+def test_el_acumulado_no_suma_los_retroactivos(tmp_path):
+    corridas, reparaciones, drift, scores = _mundo_202006()
+    maduras = pd.concat([_maduras([100e6], [90e6]).assign(foto_mes=201912), _maduras([10e6, 20e6], [5e6, 5e6])],
+                        ignore_index=True)
+    previo = scores.head(1).assign(foto_mes=201912)
+    tablas = {"corridas": corridas, "reparaciones": reparaciones, "drift": drift, "maduras": maduras,
+              "scores": pd.concat([previo, scores]).replace({"s": "a"}),
+              "solapamiento": pd.DataFrame(columns=["foto_mes", "estrategia_a", "estrategia_b", "jaccard_top"])}
+    html = generar_reporte(tablas, tmp_path, TIEMPO).read_text(encoding="utf-8")
+    assert "<div class='kpi-valor'>30,00M</div>" in html and "130,00M" not in html
+    assert "<b>Producción</b>" in html and "<b>Retroactivos</b>" in html and "<b>100,00M</b>" in html
+
+
 def test_metricas_de_campania():
     f = rm.metricas_campania(_maduras([1e6], [1e6])).iloc[0]
     assert f["precision"] == pytest.approx(0.1) and f["captacion"] == pytest.approx(0.5)
