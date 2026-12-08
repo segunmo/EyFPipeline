@@ -22,7 +22,7 @@
   "fuente": "ledger de make simular-nube 202001–06 en Cloud Run (8 vCPU / 32 GiB), con las 4 estrategias de produccion.yaml (base_9s, base_9s_prop, br_9s y mc_9s: dos FE, tres conjuntos de modelos); promedio de los 6 meses",
   "medido_el": "2026-12-08",
   "plataforma": "Cloud Run",
-  "nota": "La espera desde la subida hasta que arranca el job se midió entera (50–128 s, promedio 86); cómo se reparte entre notificación, Eventarc y arranque es estimado. Los pasos reclamar y cerrar también son estimados. puntuar suma ~2,5–3 min con los 9 modelos multiclase de mc_9s (ADR 0026).",
+  "nota": "La espera desde la subida hasta que arranca el job se midió entera (50–128 s, promedio 86); cómo se reparte entre notificación, Eventarc y arranque es estimado. Los pasos reclamar y cerrar también son estimados. puntuar suma ~2,5–3 min con los 9 modelos multiclase de mc_9s, medido con mc_lgbm@v1 (ADR 0026); con mc_lgbm@v2 (ADR 0027) se espera la mitad, falta medirlo.",
   "limites_s": {
     "limite": 900,
     "margen": 720,
@@ -107,12 +107,12 @@
     "fes": {"equipo-v2": "FE del equipo · 1.514 columnas", "bayesian-ridge-v4": "FE Bayesian Ridge · 3.026 columnas"},
     "modelos": {"base_lgbm@v1": {"fe": "equipo-v2", "texto": "9 LightGBM binarios"},
                 "br_lgbm@v1": {"fe": "bayesian-ridge-v4", "texto": "9 LightGBM binarios"},
-                "mc_lgbm@v1": {"fe": "equipo-v2", "texto": "9 LightGBM multiclase"}},
+                "mc_lgbm@v2": {"fe": "equipo-v2", "texto": "9 LightGBM multiclase (receta de Optuna)"}},
     "lista": [
       {"id": "base_9s", "modelos": ["base_lgbm@v1"], "corte": "top 4.500", "rol": "campeona"},
       {"id": "base_9s_prop", "modelos": ["base_lgbm@v1"], "corte": "3,5 % de los clientes", "rol": "alternativa"},
       {"id": "br_9s", "modelos": ["br_lgbm@v1"], "corte": "top 4.500", "rol": "retadora"},
-      {"id": "mc_9s", "modelos": ["mc_lgbm@v1"], "corte": "top 4.500", "rol": "alternativa"}
+      {"id": "mc_9s", "modelos": ["mc_lgbm@v2"], "corte": "top 4.500", "rol": "alternativa"}
     ]
   },
   "zonas": [
@@ -165,7 +165,7 @@
                   {"texto": "`sa-fabrica`: `roles/storage.objectAdmin`", "tf": "google_storage_bucket_iam_member.fabrica_datos"}]},
     {"id": "modelos", "cat": "almacen", "tipo": "Bucket", "titulo": "<prefijo>-modelos", "sub": "catálogo · versionado",
      "x": 1340, "y": 570, "w": 160, "h": 100, "nombre": "modelos",
-     "que": "El catálogo: `catalogo/<id>/<version>/manifest.json` + archivos. Versionado y con `prevent_destroy`: `make destruir` no lo borra. Al cargar un modelo, producción verifica sha256, `fe_version` y que los meses de ajuste sean de 2019 (`comun/catalogo.py`). Hoy tiene tres: `base_lgbm@v1` (los 9 LightGBM del base, ADR 0019) y `br_lgbm@v1` (los 9 de Bayesian Ridge y su imputador, ADR 0023), que se publican desde la laptop con `make publicar-base-nube` y `make publicar-br-nube`; y `mc_lgbm@v1` (los 9 multiclase, ADR 0026), que entrena y publica la fábrica en Cloud Batch.",
+     "que": "El catálogo: `catalogo/<id>/<version>/manifest.json` + archivos. Versionado y con `prevent_destroy`: `make destruir` no lo borra. Al cargar un modelo, producción verifica sha256, `fe_version` y que los meses de ajuste sean de 2019 (`comun/catalogo.py`). Hoy tiene cuatro: `base_lgbm@v1` (los 9 LightGBM del base, ADR 0019) y `br_lgbm@v1` (los 9 de Bayesian Ridge y su imputador, ADR 0023), que se publican desde la laptop con `make publicar-base-nube` y `make publicar-br-nube`; y `mc_lgbm@v1` y `mc_lgbm@v2` (los 9 multiclase, ADR 0026; v2 con la receta de Optuna, ADR 0027, es la que usa `mc_9s`), que entrena y publica la fábrica en Cloud Batch.",
      "recurso": "<prefijo>-modelos", "terraform": ["google_storage_bucket.modelos"], "archivos": ["infra/terraform/main/buckets.tf", "comun/catalogo.py", "fabrica/publicar_base.py"], "adr": ["0006", "0010", "0019", "0023", "0026"],
      "permisos": [{"texto": "`sa-produccion`: `roles/storage.objectViewer` (solo lee: producción no puede pisar modelos)", "tf": "google_storage_bucket_iam_member.produccion_lee_modelos"},
                   {"texto": "`sa-fabrica`: `roles/storage.objectAdmin` (publica versiones)", "tf": "google_storage_bucket_iam_member.fabrica_modelos"}]},
@@ -187,7 +187,7 @@
                   {"texto": "`sa-fabrica`: `roles/artifactregistry.reader` en el proyecto", "tf": "google_project_iam_member.fabrica"}]},
     {"id": "batch", "cat": "fabrica", "tipo": "Cloud Batch · spot", "titulo": "fábrica", "sub": "make entrenar ETAPA=…",
      "x": 800, "y": 760, "w": 190, "h": 80,
-     "que": "`make entrenar ETAPA=<etapa> [MAQUINA=e2-standard-8]` corre `python -m fabrica <etapa>` en una VM spot con la misma imagen. Reintenta hasta 3 veces si la VM spot se interrumpe (exit 50001); `maxRunDuration` de 24 h. Las etapas guardan un checkpoint por semilla en `<prefijo>-datos/fabrica/<etapa>/`, así que un reintento sigue desde el último (en la pieza B de T7 la VM se cortó dos veces y no se perdió ninguna semilla). Etapas de hoy: `comparar_2019` (candidatos contra el base en 2019, con bootstrap pareado), `entrenar_multiclase` (los 9 modelos de `mc_9s`, que publica como `mc_lgbm@v1`, ADR 0026) y `optuna_multiclase` (T8: busca la receta de la multiclase con Optuna, con el estudio guardado en el bucket después de cada trial). Las dos corrieron en `e2-highmem-16` (128 GB): las features de 8 meses no entran en la máquina por defecto.",
+     "que": "`make entrenar ETAPA=<etapa> [MAQUINA=e2-standard-8]` corre `python -m fabrica <etapa>` en una VM spot con la misma imagen. Reintenta hasta 3 veces si la VM spot se interrumpe (exit 50001); `maxRunDuration` de 24 h. Las etapas guardan un checkpoint por semilla en `<prefijo>-datos/fabrica/<etapa>/`, así que un reintento sigue desde el último (en la pieza B de T7 la VM se cortó dos veces y no se perdió ninguna semilla). Etapas de hoy: `comparar_2019` (candidatos contra el base en 2019, con bootstrap pareado), `entrenar_multiclase` (los 9 modelos de `mc_9s`, que publica como `mc_lgbm@v2`, ADR 0026 y 0027) y `optuna_multiclase` (T8: busca la receta de la multiclase con Optuna, con el estudio guardado en el bucket después de cada trial). Las tres corrieron en `e2-highmem-16` (128 GB): las features de 8 meses no entran en la máquina por defecto.",
      "recurso": "job entrenar-<fecha> (lo crea make entrenar, no Terraform)", "terraform": [], "archivos": ["infra/batch/entrenar.json.tpl", "nube.mk", "fabrica/", "fabrica/comparar_2019.py", "fabrica/entrenar_multiclase.py", "fabrica/optuna_multiclase.py"], "adr": ["0012", "0025", "0026"],
      "cuenta": "sa_fabrica", "permisos": []},
     {"id": "tfstate", "cat": "seguridad", "tipo": "Bucket (bootstrap)", "titulo": "<prefijo>-tfstate", "sub": "estado de Terraform",
@@ -283,7 +283,7 @@
      "que": "PSI de cada variable contra 201912 (el último mes sembrado) y contra el mes anterior.",
      "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "metricas/drift/foto_mes=<m>/"}], "adr": []},
     {"id": "puntuar", "funcion": "_puntuar", "archivo": "pipeline/estrategias/",
-     "que": "Cada estrategia de `produccion.yaml` puntúa a todos los clientes con las features del FE de sus modelos: `base_9s` (campeona, top 4.500) y `base_9s_prop` (3,5 % de los clientes) con `equipo-v2`, `br_9s` con `bayesian-ridge-v4` (retadora, ADR 0023 y 0025) y `mc_9s` (alternativa multiclase, top 4.500, ADR 0026) también con `equipo-v2`: suma P(BAJA_1) + P(BAJA_2) y corrige el submuestreo de los CONTINUA con el factor de su manifiesto. Las que solo cambian el corte comparten la probabilidad: se puntúa una vez. Cada modelo se baja una vez y se verifica su manifiesto (sha256, `fe_version`, meses de ajuste). Son 27 LightGBM (3 conjuntos de 9) para 4 estrategias. Es el paso más largo del mes: 224–317 s en Cloud Run (2026-12-08), de los que los 9 multiclase (3 árboles por ronda) son ~2,5–3 min. Cambiar un corte no cuesta tiempo; sumar un conjunto de modelos, sí.",
+     "que": "Cada estrategia de `produccion.yaml` puntúa a todos los clientes con las features del FE de sus modelos: `base_9s` (campeona, top 4.500) y `base_9s_prop` (3,5 % de los clientes) con `equipo-v2`, `br_9s` con `bayesian-ridge-v4` (retadora, ADR 0023 y 0025) y `mc_9s` (alternativa multiclase, top 4.500, ADR 0026) también con `equipo-v2`: suma P(BAJA_1) + P(BAJA_2) y corrige el submuestreo de los CONTINUA con el factor de su manifiesto. Las que solo cambian el corte comparten la probabilidad: se puntúa una vez. Cada modelo se baja una vez y se verifica su manifiesto (sha256, `fe_version`, meses de ajuste). Son 27 LightGBM (3 conjuntos de 9) para 4 estrategias. Es el paso más largo del mes: 224–317 s en Cloud Run (2026-12-08), de los que los 9 multiclase (3 árboles por ronda) son ~2,5–3 min con `mc_lgbm@v1`; `mc_lgbm@v2` (ADR 0027, árboles de 30 hojas y 841 rondas) debería tardar la mitad, falta medirlo en la nube. Cambiar un corte no cuesta tiempo; sumar un conjunto de modelos, sí.",
      "toca": [{"nodo": "modelos", "modo": "lee", "ruta": "catalogo/<id>/<version>/"}, {"nodo": "datos", "modo": "escribe", "ruta": "scores/foto_mes=<m>/estrategia=…/"}], "adr": ["0010", "0019", "0023", "0025", "0026"]},
     {"id": "elegir", "funcion": "_elegir", "archivo": "pipeline/produccion.py",
      "que": "La campeona de `produccion.yaml` define `probabilidad`, `enviar` y `ranking` en la salida del mes.",
