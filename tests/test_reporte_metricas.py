@@ -139,6 +139,17 @@ def test_comparar_usa_solo_los_meses_en_comun():
     assert t.empty and "no se pueden comparar" in texto
 
 
+def test_la_frase_separa_el_mano_a_mano_de_ser_la_mejor_de_todas():
+    """Con 3 estrategias, los meses contra la segunda no son los meses en que la líder es la mejor."""
+    m = _maduras([100e6, 100e6, 100e6, 100e6], [90e6, 90e6, 100e6, 105e6])
+    c = _maduras([110e6, 0, 0, 0], [0] * 4).query("estrategia == 'a'").assign(estrategia="c")
+    _, texto = rm.comparar_estrategias(pd.concat([m, c], ignore_index=True))
+    assert "contra b: gana 2, pierde 1 y empata 1." in texto
+    assert "Entre las 3 estrategias, es la mejor en 1 de 4 meses." in texto
+    _, texto = rm.comparar_estrategias(m)
+    assert "Entre las" not in texto  # con dos, sería repetir lo mismo
+
+
 def test_un_empate_no_es_un_mes_ganado():
     t, _ = rm.comparar_estrategias(_maduras([100e6, 100e6], [100e6, 90e6]))
     assert t.set_index("estrategia")["meses_ganados"].to_dict() == {"a": 1, "b": 0}

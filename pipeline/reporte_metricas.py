@@ -257,6 +257,13 @@ def meses_comunes(maduras: pd.DataFrame) -> list[int]:
     return sorted(int(m) for m in por_mes[por_mes == n].index)
 
 
+def _mano_a_mano(m: pd.DataFrame, a: str, b: str) -> str:
+    """Los meses de `a` contra `b` solas, sin mirar las demás estrategias."""
+    g = m.pivot(index="foto_mes", columns="estrategia", values="ganancia_real")
+    gana, pierde = int((g[a] > g[b]).sum()), int((g[a] < g[b]).sum())
+    return f"Mes a mes contra {b}: gana {gana}, pierde {pierde} y empata {len(g) - gana - pierde}."
+
+
 def comparar_estrategias(maduras: pd.DataFrame) -> tuple[pd.DataFrame, str]:
     """Tabla por estrategia (solo con los meses en común) y una recomendación prudente.
 
@@ -289,14 +296,17 @@ def comparar_estrategias(maduras: pd.DataFrame) -> tuple[pd.DataFrame, str]:
     base = abs(segunda["ganancia_real"])
     diferencia = (lider["ganancia_real"] - segunda["ganancia_real"]) / base if base else 0.0
     detalle = (f"{lider['estrategia']} suma {_millones(lider['ganancia_real'] - segunda['ganancia_real'])} más "
-               f"que {segunda['estrategia']} ({diferencia:.1%}) y gana {lider['meses_ganados']} de {n} meses.")
+               f"que {segunda['estrategia']} ({diferencia:.1%}). "
+               + _mano_a_mano(m, lider["estrategia"], segunda["estrategia"]))
+    if len(t) > 2:  # con dos estrategias, ser la mejor del mes es lo mismo que ganarle a la otra
+        detalle += f" Entre las {len(t)} estrategias, es la mejor en {lider['meses_ganados']} de {n} meses."
     if n < MIN_MESES_RECOMENDAR:
         texto = f"Sin evidencia suficiente: hay {n} meses con clase (hacen falta {MIN_MESES_RECOMENDAR}). {detalle}"
     elif lider["meses_ganados"] / n >= GANA_FRACCION and diferencia > GANA_DIFERENCIA:
         texto = f"Conviene {lider['estrategia']}: {detalle}"
     else:
-        texto = (f"Sin evidencia suficiente: {detalle} Para recomendar se pide ganar ≥ {GANA_FRACCION:.0%} "
-                 f"de los meses y por > {GANA_DIFERENCIA:.0%}.")
+        texto = (f"Sin evidencia suficiente: {detalle} Para recomendar se pide que sea la mejor "
+                 f"en ≥ {GANA_FRACCION:.0%} de los meses y que sume > {GANA_DIFERENCIA:.0%} más que la segunda.")
     return t, texto + aviso
 
 

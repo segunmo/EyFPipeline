@@ -152,6 +152,8 @@ td{padding:6px 10px;border-bottom:1px solid #f0f0ec;vertical-align:top}
 tbody tr:nth-child(even){background:#fbfbfa} tbody tr:hover{background:#eef4fc}
 tbody tr:last-child td{border-bottom:none}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* los títulos largos de columnas numéricas bajan de renglón: si no, la tabla de estrategias no entra a lo ancho */
+th.num{white-space:normal;vertical-align:bottom}
 .espera{color:var(--tenue);font-style:italic}
 .matriz th:not(:first-child),.matriz td:not(:first-child){text-align:center}
 .sana{color:#c9c8c0}
