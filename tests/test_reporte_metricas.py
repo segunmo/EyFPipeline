@@ -127,16 +127,22 @@ def _maduras(real_a, real_b, optima=300e6):
     return pd.DataFrame(filas, columns=COLUMNAS)
 
 
-def test_recomendacion_solo_con_evidencia():
-    _, texto = rm.comparar_estrategias(_maduras([200e6] * 4, [150e6] * 4))
-    assert texto.startswith("Conviene a")
-    # gana 3 de 4 pero por 2 %: no alcanza
-    _, texto = rm.comparar_estrategias(_maduras([102e6, 102e6, 102e6, 100e6], [100e6, 100e6, 100e6, 102e6]))
-    assert texto.startswith("Sin evidencia suficiente")
-    # con 2 meses no se recomienda, gane por lo que gane
-    _, texto = rm.comparar_estrategias(_maduras([200e6] * 2, [100e6] * 2))
-    assert texto.startswith("Sin evidencia suficiente: hay 2 meses")
+def _comparacion(retadora, diferencia, bajo, alto, meses=4):
+    return pd.DataFrame([(0, retadora, "a", diferencia, bajo, alto, 0.8, meses)],
+                        columns=["foto_mes", "retadora", "campeona", "diferencia", "ic_bajo", "ic_alto", "jaccard", "meses"])
+
+
+def test_se_sugiere_un_cambio_solo_si_todo_el_intervalo_es_positivo():
+    gana, duda, pierde = (_comparacion("b", 30e6, 5e6, 55e6), _comparacion("c", 30e6, -1e6, 60e6),
+                          _comparacion("d", -30e6, -55e6, -5e6))
+    assert rm.conclusion_comparacion(gana).startswith("Conviene evaluar b")
+    texto = rm.conclusion_comparacion(pd.concat([duda, pierde]))
+    assert texto.startswith("No hay motivo para cambiar la campeona (a)")
+    assert "c no se distingue (+30,00M, entre −1,00M y +60,00M)" in texto and "d ganó menos (−30,00M" in texto
     assert "produccion.yaml" in texto  # el reporte informa, no decide
+    # con 2 meses no se recomienda, gane por lo que gane
+    assert rm.conclusion_comparacion(_comparacion("b", 30e6, 5e6, 55e6, meses=2)).startswith("Todavía no se puede")
+    assert rm.conclusion_comparacion(gana.head(0)) == ""
 
 
 def test_perdida_por_corte_fijo():
@@ -158,31 +164,14 @@ def test_comparar_usa_solo_los_meses_en_comun():
         estrategia="c", envios=2000, aciertos=500)
     m = pd.concat([m, tarde], ignore_index=True)
     assert rm.meses_comunes(m) == [202003, 202004]
-    t, texto = rm.comparar_estrategias(m)
+    t = rm.acumulado_estrategias(m)
     assert t["estrategia"].tolist() == ["c", "a", "b"] and t["meses"].tolist() == [2, 2, 2]
     c = t.iloc[0]
     assert c["envios"] == 4000 and c["precision"] == pytest.approx(0.25)
     assert c["ganancia_por_envio"] == pytest.approx(300e6 / 4000)
-    assert texto.startswith("Sin evidencia suficiente: hay 2 meses")
     # sin ningún mes en común no se compara nada
-    t, texto = rm.comparar_estrategias(m[(m["estrategia"] == "a") & (m["foto_mes"] < 202003) | (m["estrategia"] == "c")])
-    assert t.empty and "no se pueden comparar" in texto
-
-
-def test_la_frase_separa_el_mano_a_mano_de_ser_la_mejor_de_todas():
-    """Con 3 estrategias, los meses contra la segunda no son los meses en que la líder es la mejor."""
-    m = _maduras([100e6, 100e6, 100e6, 100e6], [90e6, 90e6, 100e6, 105e6])
-    c = _maduras([110e6, 0, 0, 0], [0] * 4).query("estrategia == 'a'").assign(estrategia="c")
-    _, texto = rm.comparar_estrategias(pd.concat([m, c], ignore_index=True))
-    assert "contra b: gana 2, pierde 1 y empata 1." in texto
-    assert "Entre las 3 estrategias, es la mejor en 1 de 4 meses." in texto
-    _, texto = rm.comparar_estrategias(m)
-    assert "Entre las" not in texto  # con dos, sería repetir lo mismo
-
-
-def test_un_empate_no_es_un_mes_ganado():
-    t, _ = rm.comparar_estrategias(_maduras([100e6, 100e6], [100e6, 90e6]))
-    assert t.set_index("estrategia")["meses_ganados"].to_dict() == {"a": 1, "b": 0}
+    sin_comunes = m[(m["estrategia"] == "a") & (m["foto_mes"] < 202003) | (m["estrategia"] == "c")]
+    assert rm.acumulado_estrategias(sin_comunes).empty
 
 
 def test_ganancia_relativa():

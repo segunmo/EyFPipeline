@@ -27,6 +27,7 @@ from pipeline.config_produccion import ConfigProduccion
 from pipeline.drift import _proporciones, psi
 from pipeline.reparar import CLAVES
 from pipeline.reporte_metricas import CAMBIO_ESCALA, SALTO_CEROS, VARIABLES_FECHA, es_retroactivo
+from pipeline.reporte_metricas import BOOTSTRAP_B, BOOTSTRAP_CONFIANZA
 
 # Lo que se calcula una vez por mes y se guarda (no cambia al llegar meses nuevos). Si cambia la
 # forma de calcularlo, se sube la versión y se recalcula todo. `operar reset` borra metricas/ entero.
@@ -423,6 +424,49 @@ def auc_baja2(scores: pd.DataFrame, clase: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(filas, columns=["foto_mes", "estrategia", "auc_baja2"])
 
 
+def comparar_con_campeona(scores: pd.DataFrame, clase: pd.DataFrame, campeona: str, b: int = BOOTSTRAP_B,
+                          confianza: float = BOOTSTRAP_CONFIANZA) -> pd.DataFrame:
+    """Ganancia de cada retadora menos la de la campeona, con su intervalo por bootstrap pareado.
+
+    Se remuestrean los clientes de cada mes, con los envíos ya hechos. Los clientes a los que las dos les
+    enviaron (o ninguna) no cambian la diferencia. Quedan cuatro grupos: lo envió una sola, y era BAJA_2 o no.
+    Remuestrear n clientes con reposición es sortear cuántos caen en cada grupo (una multinomial): da lo
+    mismo que sortear fila por fila y tarda milisegundos.
+
+    Solo meses de producción con clase. La última fila de cada retadora (foto_mes = 0) es el acumulado.
+    """
+    c = clase.set_index([config.MES, config.ID])[config.CLASE]
+    maduros = [int(m) for m, g in clase.groupby(config.MES) if g[config.CLASE].notna().all() and not es_retroactivo(m)]
+    valor = np.array([config.GANANCIA_ACIERTO, -config.COSTO_ESTIMULO, -config.GANANCIA_ACIERTO, config.COSTO_ESTIMULO, 0.0])
+    cola = (1 - confianza) / 2
+    enviar = {(int(m), e): g.set_index(config.ID)["enviar"] == 1 for (m, e), g in scores.groupby(["foto_mes", "estrategia"])}
+    filas = []
+    for retadora in sorted(set(scores["estrategia"]) - {campeona}):
+        total, sorteos, envios_comunes, envios_union = 0.0, np.zeros(b), 0, 0
+        meses = [m for m in maduros if (m, retadora) in enviar and (m, campeona) in enviar]
+        for mes in meses:
+            r = enviar[(mes, retadora)]
+            k = enviar[(mes, campeona)].reindex(r.index)
+            baja2 = (c.loc[mes].reindex(r.index) == config.POSITIVO_GANANCIA).to_numpy()
+            r, k = r.to_numpy(), k.to_numpy(dtype=bool)
+            grupos = np.array([(r & ~k & baja2).sum(), (r & ~k & ~baja2).sum(), (k & ~r & baja2).sum(),
+                               (k & ~r & ~baja2).sum(), (r == k).sum()])
+            # La semilla lleva el mes: agregar o reprocesar un mes no cambia los intervalos de los otros
+            rng = np.random.default_rng([config.SEMILLA, mes])
+            del_mes = rng.multinomial(len(r), grupos / len(r), size=b) @ valor
+            diferencia = float(grupos @ valor)
+            comunes, union = int((r & k).sum()), int((r | k).sum())
+            filas.append((mes, retadora, campeona, diferencia, *np.quantile(del_mes, [cola, 1 - cola]),
+                          comunes / union if union else 1.0, 1))
+            total, sorteos = total + diferencia, sorteos + del_mes
+            envios_comunes, envios_union = envios_comunes + comunes, envios_union + union
+        if meses:
+            filas.append((0, retadora, campeona, total, *np.quantile(sorteos, [cola, 1 - cola]),
+                          envios_comunes / envios_union if envios_union else 1.0, len(meses)))
+    return pd.DataFrame(filas, columns=["foto_mes", "retadora", "campeona", "diferencia", "ic_bajo", "ic_alto",
+                                        "jaccard", "meses"])
+
+
 # --- Entrada ---------------------------------------------------------------------
 
 def _clases(al: Almacenes, meses) -> pd.DataFrame:
@@ -435,6 +479,13 @@ def tablas_del_reporte(al: Almacenes, cfg: ConfigProduccion, mes: int, trabajo: 
     """Las tablas propias del reporte, por nombre (cada una termina como CSV al lado del HTML)."""
     tablas, faltan = {"maduras": maduras}, []
     productivos = sorted(int(m) for m in scores["foto_mes"].unique() if not es_retroactivo(m))
+
+    leidas: list[pd.DataFrame] = []
+
+    def clases() -> pd.DataFrame:  # la usan tres tablas: se lee una vez
+        if not leidas:
+            leidas.append(_clases(al, scores[config.MES]))
+        return leidas[0]
 
     def intentar(nombre: str, calcular: Callable[[], dict[str, pd.DataFrame]]) -> None:
         try:
@@ -450,8 +501,10 @@ def tablas_del_reporte(al: Almacenes, cfg: ConfigProduccion, mes: int, trabajo: 
                 "contagio": contagio(reparaciones, infos, productivos)}
 
     intentar("AUC de BAJA+2", lambda: {"maduras": maduras.merge(
-        auc_baja2(scores, _clases(al, scores[config.MES])), on=["foto_mes", "estrategia"], how="left")})
-    intentar("esperado contra real", lambda: {"esperado": esperado_y_real(scores, _clases(al, scores[config.MES]))})
+        auc_baja2(scores, clases()), on=["foto_mes", "estrategia"], how="left")})
+    intentar("esperado contra real", lambda: {"esperado": esperado_y_real(scores, clases())})
+    intentar("comparación con la campeona", lambda: {"comparacion_ic": comparar_con_campeona(
+        scores, clases(), cfg.campeona)})
     intentar("cuánto se movió el score", lambda: {"psi_score": psi_score(scores)})
     intentar("tratamiento de cada estrategia", de_los_modelos)
     intentar("salud del archivo y drift contra el entrenamiento", lambda: por_mes(al, cfg, mes, reparaciones))

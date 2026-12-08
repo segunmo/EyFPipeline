@@ -53,7 +53,7 @@ ESTILO_GRAFICOS = {
     "font.size": 8, "axes.titlesize": 10, "axes.titleweight": "bold", "axes.titlelocation": "left",
     "axes.titlecolor": TINTA, "axes.labelcolor": TINTA_2, "axes.edgecolor": EJE,
     "axes.spines.top": False, "axes.spines.right": False,
-    "axes.grid": True, "axes.grid.axis": "y", "grid.color": GRILLA, "grid.linewidth": 0.6,
+    "axes.axisbelow": True, "axes.grid": True, "axes.grid.axis": "y", "grid.color": GRILLA, "grid.linewidth": 0.6,
     "xtick.color": TENUE, "ytick.color": TENUE, "xtick.labelsize": 7, "ytick.labelsize": 7,
     "lines.linewidth": 2, "lines.markersize": 4,
     "legend.frameon": False, "legend.fontsize": 7,
@@ -504,16 +504,61 @@ def _vista_campania(df: pd.DataFrame) -> pd.DataFrame:
         "% de la óptima": df["ganancia_relativa_optima"].map(_pct)}, index=df.index)
 
 
+def _diferencias(c) -> str:
+    """Retadora − campeona por mes, con su intervalo, y el acumulado de cada una.
+
+    Dos líneas de ganancia casi superpuestas no dejan ver quién gana: se grafica la resta.
+    """
+    t = c["comparacion_ic"]
+    if t.empty:
+        return _vacio("la comparación con la campeona aparece con el primer mes de producción medido")
+    campeona, por_mes, acumulado = c["campeona"], t[t["foto_mes"] > 0], rm.leer_comparacion(t)
+    meses = sorted(por_mes["foto_mes"].unique())
+    retadoras = sorted(por_mes["retadora"].unique())
+    colores = _colores([campeona, *retadoras], campeona)
+    fig, ax = plt.subplots(figsize=(10, 2.8))
+    ancho = 0.6 / max(len(retadoras), 1)
+    for i, r in enumerate(retadoras):
+        g = por_mes[por_mes["retadora"] == r]
+        x = np.array([meses.index(m) for m in g["foto_mes"]]) + (i - (len(retadoras) - 1) / 2) * ancho
+        d = g["diferencia"].to_numpy() / 1e6
+        ax.errorbar(x, d, yerr=[np.maximum(d - g["ic_bajo"] / 1e6, 0), np.maximum(g["ic_alto"] / 1e6 - d, 0)], fmt="o",
+                    color=colores[r], capsize=3, linewidth=1.4, label=r)
+    ax.axhline(0, color=TINTA_2, linewidth=1)
+    ax.set_xticks(range(len(meses)), [str(m) for m in meses])
+    ax.set_xlim(-0.5, len(meses) - 0.5)
+    ax.set_title(f"Ganancia de la retadora menos la de {campeona} (M)")
+    ax.legend(loc="best")
+    pastilla = {"gana más": ("verde", "GANA MÁS"), "gana menos": ("rojo", "GANA MENOS"),
+                "no se distinguen": ("gris", "NO SE DISTINGUEN"), "faltan meses": ("gris", "FALTAN MESES")}
+    vista = pd.DataFrame({
+        "Retadora": acumulado["retadora"], "Diferencia": acumulado["diferencia"].map(rm._millones_signo),
+        "Intervalo": [f"{rm._millones_signo(a)} a {rm._millones_signo(b)}"
+                      for a, b in zip(acumulado["ic_bajo"], acumulado["ic_alto"])],
+        "Envíos en común": acumulado["jaccard"].map(_pct),
+        "Lectura": _html_col(_pill(*pastilla[x]) for x in acumulado["lectura"])})
+    html = ("<h3>Cada retadora contra la campeona, solo producción</h3>"
+            + _tabla(vista, derecha=("Diferencia", "Intervalo", "Envíos en común")) + _png(fig)
+            + _nota(f"Cada punto es la diferencia del mes y la barra, su intervalo del "
+                    f"{rm._porcentaje(rm.BOOTSTRAP_CONFIANZA, 0)}: si cruza el 0, la diferencia puede ser azar."))
+    vista = pd.DataFrame({
+        "Mes": por_mes["foto_mes"].astype(str), "Retadora": por_mes["retadora"],
+        "Diferencia": por_mes["diferencia"].map(rm._millones_signo), "Desde": por_mes["ic_bajo"].map(rm._millones_signo),
+        "Hasta": por_mes["ic_alto"].map(rm._millones_signo), "Envíos en común": por_mes["jaccard"].map(_pct)})
+    return html + _plegable("Diferencias mes por mes", _tabla(vista, derecha=tuple(vista.columns[2:])))
+
+
 def _resultados(c) -> str:
     maduras, campeona = c["maduras"], c["campeona"]
     if maduras.empty:
         return _vacio(f"{SIN_CLASE}: la ganancia de un mes se conoce dos meses después")
     productivas = maduras[~maduras["retroactivo"]]
-    comparacion, texto = rm.comparar_estrategias(productivas)
+    comparacion, texto = rm.acumulado_estrategias(productivas), rm.conclusion_comparacion(c["comparacion_ic"])
     html = _nota(escape(texto), "lectura") if texto else ""
     datos = maduras.assign(real=maduras["ganancia_real"] / 1e6).sort_values("foto_mes")
     comunes = datos[datos["foto_mes"].isin(rm.meses_comunes(productivas))].copy()
     comunes["acumulada"] = comunes.groupby("estrategia")["real"].cumsum()
+    html += _diferencias(c)
     paneles = [dict(df=datos, x="foto_mes", y="real", serie="estrategia", titulo="Ganancia por mes (M)",
                     campeona=campeona)]
     if len(comunes):
@@ -524,16 +569,15 @@ def _resultados(c) -> str:
     paneles.append(dict(df=datos, x="foto_mes", y=auc, serie="estrategia", campeona=campeona,
                         titulo="AUC por mes (BAJA_2)" if auc == "auc_baja2" else "AUC por mes (BAJA_1 y BAJA_2)",
                         limites=(min(0.90, float(datos[auc].min()) - 0.01), 1.0)))
-    html += _paneles(paneles)
+    curvas = _paneles(paneles)
     derecha = ("Meses", "Envíos", "BAJA_2", "Aciertos", "Precisión", "Bajas captadas", "Lift", "Ganancia",
                "% del oráculo", "% de la óptima", "Prevalencia", "Ganancia por envío", "AUC BAJA_2",
-               "AUC BAJA_1 y BAJA_2", "Meses ganados")
+               "AUC BAJA_1 y BAJA_2")
     if len(comparacion):
         vista = _vista_campania(comparacion)
         vista.insert(0, "Estrategia", _html_col(_nombre_estrategia(e, campeona) for e in comparacion["estrategia"]))
         vista.insert(1, "Meses", comparacion["meses"].astype(str))
         vista["AUC BAJA_2"] = comparacion["auc_baja2"].map(_dec)
-        vista["Meses ganados"] = comparacion["meses_ganados"].astype(str)
         html += "<h3>Acumulado por estrategia, solo producción</h3>" + _tabla(vista, derecha=derecha)
     por_mes = rm.metricas_campania(maduras.sort_values(["foto_mes", "estrategia"]).reset_index(drop=True))
     vista = _vista_campania(por_mes)
@@ -544,7 +588,8 @@ def _resultados(c) -> str:
     vista["AUC BAJA_2"] = por_mes["auc_baja2"].map(_dec)
     vista["AUC BAJA_1 y BAJA_2"] = por_mes["auc"].map(_dec)
     vista["Mes"] = [f"{m} (retroactivo)" if r else str(m) for m, r in zip(por_mes["foto_mes"], por_mes["retroactivo"])]
-    return html + _plegable("Detalle mes por mes y estrategia", _tabla(vista, derecha=derecha))
+    return (html + _plegable("Gráficos: ganancia, acumulada y AUC", curvas)
+            + _plegable("Detalle mes por mes y estrategia", _tabla(vista, derecha=derecha)))
 
 
 ETIQUETA_TIPO = {"faltante": "faltó", "toda_cero": "en cero", "toda_nula": "vacía",
@@ -924,6 +969,11 @@ def _definiciones(c) -> str:
                 f"{_dec(rm.PSI_ALTO, 2)}, un cambio fuerte"),
         ("Prioridad (drift)", "PSI × peso de la variable en la campeona: primero, lo que cambió y además importa"),
         ("Peso", "qué parte de la ganancia de los árboles viene de las features de esa variable (suma 100 %)"),
+        ("Intervalo de la diferencia", f"se vuelven a sortear los clientes de cada mes {_entero(rm.BOOTSTRAP_B)} veces "
+                                       f"(bootstrap pareado) y se mira entre qué valores queda la diferencia el "
+                                       f"{rm._porcentaje(rm.BOOTSTRAP_CONFIANZA, 0)} de las veces. No incluye el azar de "
+                                       f"entrenar otro modelo"),
+        ("Envíos en común (Jaccard)", "clientes que eligen las dos estrategias / clientes que elige al menos una"),
         ("Campeona", "la estrategia que define output/churn_<mes>.csv. Las demás corren en paralelo para comparar"),
         ("Retroactivo", "201911 y 201912: los modelos no los vieron y se puntuaron aparte, para tener más meses "
                         "medidos. No hubo envíos reales, ni tiempo, ni reparaciones")]
@@ -948,7 +998,7 @@ def _anexo(c) -> str:
 # (número, id del ancla, título, qué pregunta responde, función)
 SECCIONES = [
     ("1", "resumen", "Resumen", "¿Cómo venimos y qué hay que mirar?", _resumen),
-    ("2", "resultados", "Resultados por estrategia", "¿Cuánto ganó cada una y cuál ordena mejor?", _resultados),
+    ("2", "resultados", "Resultados por estrategia", "¿Alguna retadora le gana a la campeona?", _resultados),
     ("3", "datos", "Calidad de datos", "¿Qué llegó roto y qué hizo cada estrategia?", _datos),
     ("4", "tiempos", "Tiempos", "¿Cada mes se procesa dentro del límite?", _tiempos),
     ("+", "anexo", "Anexo", "El detalle, para cuando haga falta", _anexo),
@@ -1027,6 +1077,7 @@ OPCIONALES = {
     "psi_score": ["foto_mes", "estrategia", "psi_mes_anterior", "psi_referencia"],
     "drift_ajuste": ["foto_mes", "contra", "variable", "psi"], "importancia": ["estrategia", "variable", "importancia"],
     "esperado": ["foto_mes", "estrategia"],
+    "comparacion_ic": ["foto_mes", "retadora", "campeona", "diferencia", "ic_bajo", "ic_alto", "jaccard", "meses"],
     "no_disponible": ["tabla", "motivo"],
 }
 

@@ -30,8 +30,8 @@ PERDIDA_CORTE = 0.10         # el corte fijo deja afuera más del 10 % de la gan
 JACCARD_REDUNDANTE = 0.9     # comparten ≥ 90 % de los enviados: la segunda estrategia casi no aporta
 CAIDA_JACCARD = 0.03         # el solapamiento cae 3 puntos de un mes a otro: algo movió el ranking
 MIN_MESES_RECOMENDAR = 3     # con menos meses con clase, cualquier diferencia es ruido
-GANA_FRACCION = 0.75         # para recomendar: gana en ≥ 75 % de los meses...
-GANA_DIFERENCIA = 0.05       # ...y suma > 5 % más de ganancia real que la segunda
+BOOTSTRAP_B = 1000           # remuestreos para el intervalo de la diferencia entre estrategias
+BOOTSTRAP_CONFIANZA = 0.95   # nivel del intervalo: para sugerir un cambio, entero arriba de 0
 SALTO_NULOS = 0.20           # los nulos de una variable suben 20 puntos de un mes a otro
 CAIDA_AUC = 0.02             # el AUC cae más que lo que se mueve de un mes a otro (~0,01): mirar el modelo
 DESVIO_BAJAS = 0.50          # bajas esperadas 50 % lejos de las reales (en 201911 y 201912, hasta 16 %)
@@ -78,6 +78,11 @@ NIVELES = {"rojo": 2, "amarillo": 1, "verde": 0}
 def _millones(x: float) -> str:
     """254650000 → '254,65M' (coma decimal, como en el resto de los documentos del equipo)."""
     return f"{x / 1e6:,.2f}M".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _millones_signo(x: float) -> str:
+    """-3300000 → '−3,30M'; 3300000 → '+3,30M'."""
+    return ("+" if x > 0 else "−" if x < 0 else "") + _millones(abs(x))
 
 
 def _entero(x) -> str:
@@ -466,58 +471,63 @@ def meses_comunes(maduras: pd.DataFrame) -> list[int]:
     return sorted(int(m) for m in por_mes[por_mes == n].index)
 
 
-def _mano_a_mano(m: pd.DataFrame, a: str, b: str) -> str:
-    """Los meses de `a` contra `b` solas, sin mirar las demás estrategias."""
-    g = m.pivot(index="foto_mes", columns="estrategia", values="ganancia_real")
-    gana, pierde = int((g[a] > g[b]).sum()), int((g[a] < g[b]).sum())
-    return f"Mes a mes contra {b}: gana {gana}, pierde {pierde} y empata {len(g) - gana - pierde}."
+def acumulado_estrategias(maduras: pd.DataFrame) -> pd.DataFrame:
+    """Una fila por estrategia, sumando solo los meses que tienen todas.
 
-
-def comparar_estrategias(maduras: pd.DataFrame) -> tuple[pd.DataFrame, str]:
-    """Tabla por estrategia (solo con los meses en común) y una recomendación prudente.
-
-    Con los meses en común: una estrategia que arranca más tarde sumaría menos meses y parecería
-    peor. Un empate no cuenta como mes ganado para nadie.
+    Con los meses en común: una estrategia que arranca más tarde sumaría menos meses y parecería peor.
     """
-    aviso = (" Es evidencia para discutir con el equipo, no una decisión: la campeona se cambia en "
-             "produccion.yaml y las estrategias se definen con 2019.")
-    if maduras.empty:
-        return pd.DataFrame(), ""
     comunes = meses_comunes(maduras)
     if not comunes:
-        return pd.DataFrame(), "Todavía no hay ningún mes medido con todas las estrategias: no se pueden comparar."
+        return pd.DataFrame()
     m = normalizar(maduras[maduras["foto_mes"].isin(comunes)])
-    maximo = m.groupby("foto_mes")["ganancia_real"].transform("max")
-    lideres = m[m["ganancia_real"] == maximo]
-    ganados = lideres[~lideres["foto_mes"].duplicated(keep=False)]["estrategia"].value_counts()
     t = (m.groupby("estrategia")
          .agg(meses=("foto_mes", "nunique"), clientes=("clientes", "sum"), bajas_2=("bajas_2", "sum"),
               envios=("envios", "sum"), aciertos=("aciertos", "sum"), ganancia_real=("ganancia_real", "sum"),
-              ganancia_optima=("ganancia_optima", "sum"), auc_medio=("auc", "mean"),
-              auc_baja2=("auc_baja2", "mean"))
-         .join(ganados.rename("meses_ganados")).fillna({"meses_ganados": 0})
-         .sort_values("ganancia_real", ascending=False).reset_index())
-    t["meses_ganados"] = t["meses_ganados"].astype(int)
-    t = normalizar(metricas_campania(t).assign(foto_mes=max(comunes)))  # relativa = suma / suma, no el promedio
-    if len(t) < 2:
-        return t, ""
-    lider, segunda = t.iloc[0], t.iloc[1]
-    n = len(comunes)
-    base = abs(segunda["ganancia_real"])
-    diferencia = (lider["ganancia_real"] - segunda["ganancia_real"]) / base if base else 0.0
-    detalle = (f"{lider['estrategia']} suma {_millones(lider['ganancia_real'] - segunda['ganancia_real'])} más "
-               f"que {segunda['estrategia']} ({diferencia:.1%}). "
-               + _mano_a_mano(m, lider["estrategia"], segunda["estrategia"]))
-    if len(t) > 2:  # con dos estrategias, ser la mejor del mes es lo mismo que ganarle a la otra
-        detalle += f" Entre las {len(t)} estrategias, es la mejor en {lider['meses_ganados']} de {n} meses."
-    if n < MIN_MESES_RECOMENDAR:
-        texto = f"Sin evidencia suficiente: hay {n} meses con clase (hacen falta {MIN_MESES_RECOMENDAR}). {detalle}"
-    elif lider["meses_ganados"] / n >= GANA_FRACCION and diferencia > GANA_DIFERENCIA:
-        texto = f"Conviene {lider['estrategia']}: {detalle}"
-    else:
-        texto = (f"Sin evidencia suficiente: {detalle} Para recomendar se pide que sea la mejor "
-                 f"en ≥ {GANA_FRACCION:.0%} de los meses y que sume > {GANA_DIFERENCIA:.0%} más que la segunda.")
-    return t, texto + aviso
+              ganancia_optima=("ganancia_optima", "sum"), auc=("auc", "mean"), auc_baja2=("auc_baja2", "mean"))
+         .sort_values("ganancia_real", ascending=False, kind="stable").reset_index())
+    # relativa = suma / suma, no el promedio de los meses
+    return normalizar(metricas_campania(t).assign(foto_mes=max(comunes)))
+
+
+def leer_comparacion(comparacion: pd.DataFrame) -> pd.DataFrame:
+    """El acumulado de cada retadora contra la campeona, con su lectura según el intervalo."""
+    t = comparacion[comparacion["foto_mes"] == 0].copy()
+    lecturas = []
+    for f in t.itertuples(index=False):
+        if f.meses < MIN_MESES_RECOMENDAR:
+            lecturas.append("faltan meses")
+        elif f.ic_bajo > 0:
+            lecturas.append("gana más")
+        elif f.ic_alto < 0:
+            lecturas.append("gana menos")
+        else:
+            lecturas.append("no se distinguen")
+    t["lectura"] = lecturas
+    return t.sort_values("diferencia", ascending=False, kind="stable").reset_index(drop=True)
+
+
+def conclusion_comparacion(comparacion: pd.DataFrame) -> str:
+    """¿Alguna retadora le gana a la campeona? Solo si todo su intervalo acumulado queda arriba de 0."""
+    aviso = (" Es evidencia para discutir con el equipo, no una decisión: la campeona se cambia en produccion.yaml y las "
+             "estrategias se definen con 2019.")
+    t = leer_comparacion(comparacion)
+    if t.empty:
+        return ""
+    campeona, meses = t["campeona"].iloc[0], int(t["meses"].max())
+    if (t["lectura"] == "faltan meses").all():
+        return (f"Todavía no se puede comparar: hay {meses} mes{'es' if meses > 1 else ''} de producción con clase y hacen "
+                f"falta {MIN_MESES_RECOMENDAR}." + aviso)
+    partes = []
+    for f in t.itertuples(index=False):
+        partes.append(f"{f.retadora} {f.lectura.replace('gana', 'ganó') if 'gana' in f.lectura else 'no se distingue'}"
+                      if f.lectura != "faltan meses" else f"{f.retadora} tiene pocos meses")
+        partes[-1] += (f" ({_millones_signo(f.diferencia)}, entre {_millones_signo(f.ic_bajo)} y "
+                       f"{_millones_signo(f.ic_alto)})")
+    mejores = t.loc[t["lectura"] == "gana más", "retadora"].tolist()
+    inicio = (f"Conviene evaluar {mejores[0]} como campeona." if mejores else
+              f"No hay motivo para cambiar la campeona ({campeona}).")
+    return (f"{inicio} Contra ella, en {meses} meses de producción: {'; '.join(partes)}. Se sugiere un cambio solo si todo "
+            f"el intervalo del {_porcentaje(BOOTSTRAP_CONFIANZA, 0)} queda arriba de 0." + aviso)
 
 
 def tabla_meses(totales: pd.Series, scores: pd.DataFrame, maduras: pd.DataFrame, reparaciones: pd.DataFrame,

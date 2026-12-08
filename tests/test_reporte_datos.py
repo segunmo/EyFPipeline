@@ -188,3 +188,55 @@ def test_esperado_contra_real():
     assert f["bajas_reales"] == 2 and f["desvio_bajas"] == pytest.approx(-0.5)  # las dos bajas, no solo BAJA_2
     assert f["bajas_2_enviados"] == 1 and f["ganancia_real"] == 1_072_500 - 27_500
     assert np.isnan(t.loc[202002, "bajas_reales"]) and t.loc[202002, "ganancia_esperada"] == f["ganancia_esperada"]
+
+
+# --- comparación con la campeona ---------------------------------------------------
+
+def _campania(n=2000, meses=(201912, 202001, 202002), retadoras=("b", "c")):
+    """Campeona `a` y retadoras que eligen distinto; la clase se conoce en todos los meses."""
+    rng = np.random.default_rng(config.SEMILLA)
+    scores, clases = [], []
+    for mes in meses:
+        clase = rng.choice(["BAJA_2", "CONTINUA"], size=n, p=[0.05, 0.95])
+        clases.append(pd.DataFrame({"foto_mes": mes, "numero_de_cliente": np.arange(n), "clase_ternaria": clase}))
+        for e in ("a", *retadoras):
+            scores.append(pd.DataFrame({"foto_mes": mes, "estrategia": e, "numero_de_cliente": np.arange(n),
+                                        "probabilidad": 0.1, "enviar": (rng.random(n) < 0.2).astype(int)}))
+    return pd.concat(scores, ignore_index=True), pd.concat(clases, ignore_index=True)
+
+
+def test_bootstrap_pareado():
+    scores, clase = _campania()
+    t = rd.comparar_con_campeona(scores, clase, "a")
+    pd.testing.assert_frame_equal(t, rd.comparar_con_campeona(scores, clase, "a"))  # reproducible con la semilla
+    assert set(t["foto_mes"]) == {0, 202001, 202002} and set(t["retadora"]) == {"b", "c"}  # sin los retroactivos
+    df = scores.merge(clase)
+    df["ganancia"] = df["enviar"] * np.where(df["clase_ternaria"] == "BAJA_2", 1_072_500, -27_500)
+    g = df[df["foto_mes"] >= 202001].groupby("estrategia")["ganancia"].sum()
+    acumulado = t[t["foto_mes"] == 0].set_index("retadora")
+    assert acumulado.loc["b", "diferencia"] == pytest.approx(g["b"] - g["a"]) and acumulado.loc["b", "meses"] == 2
+    assert (t["ic_bajo"] <= t["diferencia"]).all() and (t["diferencia"] <= t["ic_alto"]).all()
+    # agregar un mes no cambia el intervalo de los otros
+    solo = rd.comparar_con_campeona(scores[scores["foto_mes"] < 202002], clase, "a")
+    pd.testing.assert_frame_equal(solo[solo["foto_mes"] == 202001].reset_index(drop=True),
+                                  t[t["foto_mes"] == 202001].reset_index(drop=True))
+
+
+def test_bootstrap_da_lo_mismo_que_sortear_fila_por_fila():
+    scores, clase = _campania(meses=(202001,), retadoras=("b",))
+    t = rd.comparar_con_campeona(scores, clase, "a", b=4000).iloc[0]
+    df = scores.pivot(index="numero_de_cliente", columns="estrategia", values="enviar").join(
+        clase.set_index("numero_de_cliente")["clase_ternaria"])
+    valor = ((df["b"] - df["a"]) * np.where(df["clase_ternaria"] == "BAJA_2", 1_072_500, -27_500)).to_numpy()
+    rng = np.random.default_rng(config.SEMILLA)
+    directo = valor[rng.integers(0, len(valor), size=(4000, len(valor)))].sum(axis=1)
+    ancho = t["ic_alto"] - t["ic_bajo"]
+    assert np.quantile(directo, [0.025, 0.975]) == pytest.approx([t["ic_bajo"], t["ic_alto"]], abs=0.08 * ancho)
+
+
+def test_una_retadora_igual_a_la_campeona_no_se_distingue():
+    scores, clase = _campania(meses=(202001, 202002, 202003), retadoras=())
+    t = rd.comparar_con_campeona(pd.concat([scores, scores.assign(estrategia="b")]), clase, "a")
+    assert (t[["diferencia", "ic_bajo", "ic_alto"]] == 0).all().all() and (t["jaccard"] == 1).all()
+    assert rm.leer_comparacion(t)["lectura"].tolist() == ["no se distinguen"]
+    assert rd.comparar_con_campeona(scores, clase, "a").empty  # una sola estrategia: nada que comparar
