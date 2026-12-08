@@ -12,7 +12,7 @@ Repo del equipo para la Segunda Competencia de Data Mining en Economía y Finanz
 ```
 comun/             código compartido: almacenes, meses, clase, features (FE del equipo y FE Bayesian Ridge), catálogo, ganancia
 pipeline/          producción: orquestador del mes, ledger, validar, reparar, estrategias, drift, reporte
-fabrica/           entrenamiento offline: publicar los modelos de experimentos/, comparar candidatos en 2019 y entrenar la multiclase
+fabrica/           entrenamiento offline: publicar los modelos de experimentos/, comparar candidatos en 2019, entrenar la multiclase y buscar su receta con Optuna
 docs/adr/          decisiones de arquitectura (leerlas antes de cambiar el pipeline)
 docs/DESVIOS_BASELINE.md  diferencias entre las notas de la cátedra y nuestro baseline (gana el nuestro)
 docs/catedra/      consignas de la cátedra (baseline del colaborativo, pipeline productivo)

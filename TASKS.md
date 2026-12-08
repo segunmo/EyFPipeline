@@ -22,7 +22,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente (después de T6) |
 | T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | hecha (2026-12-07, ADR 0025): BR empata con el base; `base_9s` campeona, cortes fijados; desplegado en la nube |
 | T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A no se adopta (gana 201910, pierde 201909); B adoptada como alternativa `mc_9s` (ADR 0026), corrida en la nube (202005 tardó 12:50; `br_9s` se queda); siguiente candidato: promedio base + multiclase |
-| T8 | Búsqueda de hiperparámetros (Optuna) para la multiclase, en Cloud Batch | T7 (pieza B) | pendiente (el alumno la confirmó el 2026-12-08) |
+| T8 | Búsqueda de hiperparámetros (Optuna) para la multiclase, en Cloud Batch | T7 (pieza B) | en curso (2026-12-08): etapa `optuna_multiclase` armada y probada en local; falta correrla en Cloud Batch (con OK) |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
 
@@ -447,7 +447,22 @@ Se prueban de a una pieza, contra el base, con `fabrica/comparar_2019.py` (ceter
 
 **Por qué.** La multiclase (`mc_9s`, ADR 0026) usa los hiperparámetros del base, que Optuna eligió para el binario con todas las filas. Con tres clases, las BAJA_1 a medio peso y el 20 % de los CONTINUA, el óptimo seguramente es otro: es la mejora con más potencial de las que quedan (T7).
 
-**Esbozo (a diseñar antes de correr):** una etapa de fábrica en Cloud Batch, con checkpoints en el almacén (el estudio de Optuna en SQLite o en un journal en el bucket). Entrena con 201903–08 y elige con la ganancia en 201909 (como el estudio original del base). 201910 queda para el chequeo final contra el base con `comparar_2019`, con el mismo criterio. Las semillas salen de `comun/config.py`. Un ADR antes de pasar el resultado a producción (`mc_lgbm@v2`).
+**Diseño y plan:** `docs/superpowers/specs/2026-12-08-t8-optuna-multiclase-design.md` y `docs/superpowers/plans/2026-12-08-t8-optuna-multiclase.md` (aprobados por el alumno).
+
+**Etapa `fabrica/optuna_multiclase.py`** (armada y probada en local el 2026-12-08):
+- **Búsqueda:** 60 trials de Optuna sobre 8 parámetros:
+  - los de LightGBM, incluido el learning rate;
+  - el peso de las BAJA_1;
+  - la fracción de CONTINUA.
+
+  Cada trial usa una semilla, entrena con 201903–08 y corta cuando la ganancia de 201909 deja de mejorar. El trial 0 es la receta de hoy.
+- **Desempate:** los 5 mejores que cumplen el límite de tiempo, más la receta de hoy, se re-entrenan con 3 semillas distintas de la de búsqueda. Gana el de mejor ensamble en 201909.
+- **Límite de tiempo:** el modelo no puede tardar en puntuar más de 1,3 veces lo que tarda uno de `mc_lgbm@v1` en la misma VM.
+- **201910 no entra:** queda para `comparar_2019`.
+- **Cortes del spot:** el estudio se guarda en `<datos>/fabrica/optuna_multiclase/estudio.db` después de cada trial y retoma igual que si no se hubiera cortado.
+- **Salida:** `resumen.json`, con la receta ganadora, y `trials.csv`.
+
+**Correr:** `make imagen` y después `make entrenar ETAPA=optuna_multiclase MAQUINA=e2-highmem-16` (~8–11 h). Después se pasa a mano la receta ganadora a `referencia/recetas_2019.json` (como `multiclase_optuna`) y se corre `comparar_2019` (~1 h).
 
 ## Pendientes sueltos (no son tareas grandes)
 

@@ -345,3 +345,11 @@ El código de `../EyF/competencia/src/` se puede copiar y adaptar, pero este rep
 - Las etapas de Batch, y los comandos de la laptop (`retroactivo-nube`, `publicar-*-nube`, con su flecha al bucket de modelos).
 - Nuevo: el desglose de `puntuar` (FE → modelos → estrategias) en la ficha del paso, y los totales medidos por mes contra el margen y el límite. Un test nuevo compara las estrategias de la simulación con `produccion.yaml`.
 - Atajo `#pieza=paso:puntuar`. |
+| 2026-12-08 | **T8 armada: etapa `optuna_multiclase`.** Diseño y plan en `docs/superpowers/` (aprobados). Busca 8 parámetros con Optuna:
+- los de LightGBM más el peso de BAJA_1 y la fracción de CONTINUA;
+- 60 trials, una semilla cada uno, 201903–08 → 201909;
+- desempate de los 5 mejores con otras 3 semillas;
+- límite de 1,3 × el tiempo de puntuar de `mc_lgbm@v1`;
+- retomable tras un corte del spot.
+
+Optuna 5.1.0 entró a `requirements.txt`. 212 tests pasan. Falta correrla en Cloud Batch, con OK. |
