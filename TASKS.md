@@ -23,6 +23,8 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | hecha (2026-12-07, ADR 0025): BR empata con el base; `base_9s` campeona, cortes fijados; desplegado en la nube |
 | T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A no se adopta (gana 201910, pierde 201909); B adoptada como alternativa `mc_9s` (ADR 0026), corrida en la nube (202005 tardó 12:50; `br_9s` se queda); siguiente candidato: promedio base + multiclase |
 | T8 | Búsqueda de hiperparámetros (Optuna) para la multiclase, en Cloud Batch | T7 (pieza B) | hecha (2026-12-08): empata con la multiclase de hoy y puntúa en la mitad de tiempo; `mc_9s` pasa a `mc_lgbm@v2` (ADR 0028). Falta medir el tiempo en la nube |
+| T9 | Probar el modelo "target" de Pedro Bosch (`experimentos/target/`) contra el base en 2019 | T8 (`comparar_2019`) | pendiente (pedido por el alumno el 2026-12-08) |
+| T10 | Probar entradas problemáticas en la nube: mes salteado, archivo corrupto, mes con columnas de menos | — | pendiente (pedido por el alumno el 2026-12-08) |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
 
@@ -476,6 +478,56 @@ Se prueban de a una pieza, contra el base, con `fabrica/comparar_2019.py` (ceter
   - Contra el base: +15,5 M [+5,5; +25,3] en 201910 (top 4.500) y −6,5 M [−15,4; +3,3] en 201909.
 - **Decisión (ADR 0028, aceptado):** `mc_9s` pasa a `mc_lgbm@v2`, con esta receta, 201903–10 y 841 rondas. El motivo es el tiempo, no la ganancia: puntúa en ~0,5 veces el tiempo de v1. Publicado desde Batch (32 min).
 - **Falta:** medir `puntuar` en la nube reprocesando un mes (con OK del alumno) y actualizar el bloque `tiempos` de la simulación.
+
+## T9. El modelo "target" de Pedro Bosch
+
+**Qué es.** Pedro Bosch subió el 2026-12-08 (`44c8f8a`) un ensamble de 9 LightGBM en `experimentos/target/`: los `trial42_seed*.txt`, su `ensamble.json` y el notebook `LGB_Target_v1_0.ipynb`. Todavía no está en `produccion.yaml`. Según el `ensamble.json`:
+- **Target:** BAJA_1 + BAJA_2 + **BAJA_3** contra CONTINUA. Es un binario con una clase que el pipeline no tiene: los que se van a 3 meses. Pesos por clase: BAJA_2 1,0, BAJA_1 0,55, BAJA_3 0,67.
+- **Mismo FE que el base:** las 1.514 columnas de `equipo-v2`. No hace falta un FE nuevo.
+- **Rondas:** 12.089 por modelo, 11 veces las del base (1.067), con 61 hojas. Es lo que más preocupa: `puntuar` podría pasar del presupuesto de 15 min (ADR 0018).
+- **Meses:** Optuna con 201903–05 y validación en 201906. El final está entrenado con 201903–09.
+- **Corte:** su propio corte, el 2,68 % de los clientes, elegido en 201906.
+
+**Pasos.**
+1. Leer el notebook y anotar las diferencias con el base, un eje por vez (ceteris paribus): target, pesos, params, rondas y corte.
+2. Sumar una receta `target` a `referencia/recetas_2019.json`, con un test que la compare con su `ensamble.json`, como hoy `base` y `br`. Para entrenarla, `comparar_2019` necesita armar la clase con BAJA_3. Es un cambio en `comparar_2019.entrenar` (otra forma de `entrenamiento`), no en producción.
+3. Medir el tiempo de puntuar un modelo en 201909 (`fabrica/optuna_multiclase.tiempo_puntuar`). Si 9 modelos no entran en el presupuesto, ver con el alumno: menos semillas, menos rondas o un job propio.
+4. Con OK del alumno, correr `comparar_2019` en Batch y leer el bootstrap contra el base y contra `multiclase_optuna`, en 201909 y 201910.
+5. Si gana o empata y entra en tiempo, escribir un ADR (Propuesto) para sumarla como estrategia: publicar en el catálogo y agregar la línea en `produccion.yaml`.
+
+**Decisiones del alumno.** Si entra como estrategia, con qué corte (el de Pedro o top 4.500) y, si no entra en tiempo, qué se recorta.
+
+**Criterios de aceptación.**
+- La receta está en `recetas_2019.json`, con su test.
+- La comparación en 2019 está hecha y la decisión anotada acá.
+- El tiempo de `puntuar` está medido.
+- Avisarle a Pedro Bosch el resultado.
+
+---
+
+## T10. Entradas problemáticas: mes salteado, archivo corrupto, columnas de menos
+
+**Por qué.** En la clase los archivos no van a venir como los de 2019, y el pipeline tiene que responder de forma predecible y explicable. La regla está en el ADR 0008: `validar_entrada` exige solo la clave, el mes y el orden de los meses, y todo lo demás lo arregla `reparar`, que nunca falla. Hay tests unitarios (`tests/test_ledger_validar_reparar.py`), pero falta probarlo de punta a punta en la nube, con el evento real, el ledger, el reporte y la salida.
+
+**Casos a probar** (lo que se espera, según el código de hoy, entre paréntesis):
+1. **Llega un mes sin que se haya procesado el anterior.** Por ejemplo, se sube 202003 con 202002 sin procesar. (`validar_entrada` lo rechaza: el mes queda `fallido` con "el último mes procesado es …" y no se escribe `output/`.) Después se sube el mes que faltaba: ¿el salteado se puede reprocesar con `make reprocesar-nube` sin volver a subirlo?
+2. **Llega un archivo corrupto.** Hay varias formas: un CSV truncado a la mitad, un gzip roto, un archivo vacío, un separador distinto o basura binaria. (Se espera `fallido` en `validar_entrada` con un error legible. Hay que verificar que ningún caso termine con una salida a medias o con el mes colgado en `en_curso`.)
+3. **Un mes al que le faltan columnas.** Puede faltar una columna cualquiera, varias, una que usa mucho el modelo, o justo `numero_de_cliente` o `foto_mes`. (Si faltan la clave o el mes, `fallido`. Si falta cualquier otra columna, `reparar` la completa: el mes sale `ok`, el reporte lo cuenta en "calidad de datos" (`QUE_LLEGO`/`QUE_SE_HIZO`) y se entrega igual.)
+4. También vale sumar: columnas de más, un mes repetido (el ledger lo ignora) y filas con el `foto_mes` equivocado.
+
+**Pasos.**
+1. Armar los archivos de prueba a partir de `input/` simulado, con un script en `tests/` o en `work/`. Nada de datos al repo.
+2. Probar primero en local (`make reset`, `make sembrar` …, `.venv/bin/python -m pipeline.produccion <m>`) y sumar un test por caso que falte en `tests/`.
+3. Con OK del alumno, en la nube: `make reset-nube`, subir cada caso con `make subir MES=… ARCHIVO=…`, y mirar `make estado-nube`, `make logs MES=…` y el reporte.
+4. Anotar acá, por caso, qué pasó y cómo se recupera el operador. Eso pasa a `docs/OPERACION.md` como guía de problemas.
+
+**Decisiones del alumno.** Si algún caso de hoy no le cierra, por ejemplo que un mes salteado falle en vez de procesarse igual, va un ADR que modifica el 0008.
+
+**Criterios de aceptación.**
+- Cada caso está probado en local y en la nube, con el resultado anotado.
+- Hay un test automático por caso.
+- `docs/OPERACION.md` dice cómo se reconoce y cómo se recupera cada uno.
+- Ningún caso deja un mes en `en_curso` ni una salida a medias.
 
 ## Pendientes sueltos (no son tareas grandes)
 
