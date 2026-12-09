@@ -1,4 +1,4 @@
-# 0027. `mc_9s` pasa a `mc_lgbm@v2`, entrenado con la receta de Optuna (T8)
+# 0028. `mc_9s` pasa a `mc_lgbm@v2`, entrenado con la receta de Optuna (T8)
 
 - Estado: Aceptado (el alumno lo aprobó el 2026-12-08)
 - Fecha: 2026-12-08

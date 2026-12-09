@@ -50,7 +50,37 @@ def test_recurrentes_no_se_alertan():
     a = rm.alertas(pd.DataFrame(columns=["foto_mes", "paso", "segundos"]), _reparaciones([]), m,
                    pd.DataFrame(columns=["foto_mes", "estrategia", "p50"]), pd.DataFrame(), "s", TIEMPO)
     drift = a[a["tipo"] == "drift"].set_index("foto_mes")["mensaje"]
-    assert "v" in drift[202001] and 202002 not in drift.index and "w (0.90)" in drift[202003]
+    assert "v" in drift[202001] and 202002 not in drift.index and "w (PSI 0,90)" in drift[202003]
+
+
+def test_drift_se_ordena_por_lo_que_pesa_y_saca_las_fechas():
+    filas = [(202001, "201912", "vieja", 5.0)] + [(202001, "mes_anterior", v, p) for v, p in
+                                                  (("pesa", 0.5), ("casi_nada", 9.0), ("Visa_fultimo_cierre", 6.8))]
+    ajuste = _drift([(202001, "ajuste", "pesa", 0.4)])
+    importancia = pd.DataFrame({"estrategia": "s", "variable": ["pesa", "casi_nada"], "importancia": [0.10, 0.001]})
+    d = rm.preparar_drift(_drift(filas), ajuste, importancia, "s")
+    assert set(d["contra"]) == {"mes_anterior", "ajuste"}  # la de los meses de ajuste reemplaza a 201912
+    assert set(d["variable"]) == {"pesa", "casi_nada"}
+    assert d.sort_values("prioridad")["variable"].iloc[-1] == "pesa"
+    m = rm.marcar_parciales(rm.marcar_recurrentes(rm.marcar_artefactos(d, _reparaciones([]))), _reparaciones([]))
+    a = rm.alertas(pd.DataFrame(columns=["foto_mes", "paso", "segundos"]), _reparaciones([]), m,
+                   pd.DataFrame(columns=["foto_mes", "estrategia", "p50"]), pd.DataFrame(), "s", TIEMPO)
+    assert len(a) == 1 and "pesa (PSI 0,50, peso 10,0%)" in a["mensaje"].iloc[0] and "casi_nada" not in a["mensaje"].iloc[0]
+
+
+def test_una_variable_de_la_familia_rota_no_es_drift_real():
+    rotas = _reparaciones([(202006, c) for c in ("catm_trx", "ccajas_consultas", "ccheques_emitidos")])
+    d = _drift([(202006, "mes_anterior", "ctrx_quarter", 0.87), (202006, "mes_anterior", "cliente_edad", 0.9),
+                (202006, "mes_anterior", "catm_trx", 18.4), (202005, "mes_anterior", "ctrx_quarter", 0.5),
+                # ya venía alta contra el ajuste y este mes no saltó: no es una rotura de este archivo
+                (202006, "ajuste", "chomebanking_transacciones", 1.1),
+                (202006, "mes_anterior", "chomebanking_transacciones", 0.01)])
+    m = rm.marcar_parciales(rm.marcar_recurrentes(rm.marcar_artefactos(d, rotas)), rotas)
+    assert m["rotura_parcial"].tolist() == [True] + [False] * 5
+    a = rm.alertas(pd.DataFrame(columns=["foto_mes", "paso", "segundos"]), rotas, m,
+                   pd.DataFrame(columns=["foto_mes", "estrategia", "p50"]), pd.DataFrame(), "s", TIEMPO)
+    junio = a[a["foto_mes"] == 202006].set_index("tipo")["mensaje"]
+    assert "ctrx_quarter" in junio["rotura_parcial"] and "ctrx_quarter" not in junio["drift"]
 
 
 # --- alertas -----------------------------------------------------------------
@@ -97,16 +127,22 @@ def _maduras(real_a, real_b, optima=300e6):
     return pd.DataFrame(filas, columns=COLUMNAS)
 
 
-def test_recomendacion_solo_con_evidencia():
-    _, texto = rm.comparar_estrategias(_maduras([200e6] * 4, [150e6] * 4))
-    assert texto.startswith("Conviene a")
-    # gana 3 de 4 pero por 2 %: no alcanza
-    _, texto = rm.comparar_estrategias(_maduras([102e6, 102e6, 102e6, 100e6], [100e6, 100e6, 100e6, 102e6]))
-    assert texto.startswith("Sin evidencia suficiente")
-    # con 2 meses no se recomienda, gane por lo que gane
-    _, texto = rm.comparar_estrategias(_maduras([200e6] * 2, [100e6] * 2))
-    assert texto.startswith("Sin evidencia suficiente: hay 2 meses")
+def _comparacion(retadora, diferencia, bajo, alto, meses=4):
+    return pd.DataFrame([(0, retadora, "a", diferencia, bajo, alto, 0.8, meses)],
+                        columns=["foto_mes", "retadora", "campeona", "diferencia", "ic_bajo", "ic_alto", "jaccard", "meses"])
+
+
+def test_se_sugiere_un_cambio_solo_si_todo_el_intervalo_es_positivo():
+    gana, duda, pierde = (_comparacion("b", 30e6, 5e6, 55e6), _comparacion("c", 30e6, -1e6, 60e6),
+                          _comparacion("d", -30e6, -55e6, -5e6))
+    assert rm.conclusion_comparacion(gana).startswith("Conviene evaluar b")
+    texto = rm.conclusion_comparacion(pd.concat([duda, pierde]))
+    assert texto.startswith("No hay motivo para cambiar la campeona (a)")
+    assert "c no se distingue (+30,00M, entre −1,00M y +60,00M)" in texto and "d ganó menos (−30,00M" in texto
     assert "produccion.yaml" in texto  # el reporte informa, no decide
+    # con 2 meses no se recomienda, gane por lo que gane
+    assert rm.conclusion_comparacion(_comparacion("b", 30e6, 5e6, 55e6, meses=2)).startswith("Todavía no se puede")
+    assert rm.conclusion_comparacion(gana.head(0)) == ""
 
 
 def test_perdida_por_corte_fijo():
@@ -128,20 +164,39 @@ def test_comparar_usa_solo_los_meses_en_comun():
         estrategia="c", envios=2000, aciertos=500)
     m = pd.concat([m, tarde], ignore_index=True)
     assert rm.meses_comunes(m) == [202003, 202004]
-    t, texto = rm.comparar_estrategias(m)
+    t = rm.acumulado_estrategias(m)
     assert t["estrategia"].tolist() == ["c", "a", "b"] and t["meses"].tolist() == [2, 2, 2]
     c = t.iloc[0]
     assert c["envios"] == 4000 and c["precision"] == pytest.approx(0.25)
     assert c["ganancia_por_envio"] == pytest.approx(300e6 / 4000)
-    assert texto.startswith("Sin evidencia suficiente: hay 2 meses")
     # sin ningún mes en común no se compara nada
-    t, texto = rm.comparar_estrategias(m[(m["estrategia"] == "a") & (m["foto_mes"] < 202003) | (m["estrategia"] == "c")])
-    assert t.empty and "no se pueden comparar" in texto
+    sin_comunes = m[(m["estrategia"] == "a") & (m["foto_mes"] < 202003) | (m["estrategia"] == "c")]
+    assert rm.acumulado_estrategias(sin_comunes).empty
 
 
-def test_un_empate_no_es_un_mes_ganado():
-    t, _ = rm.comparar_estrategias(_maduras([100e6, 100e6], [100e6, 90e6]))
-    assert t.set_index("estrategia")["meses_ganados"].to_dict() == {"a": 1, "b": 0}
+def test_ganancia_relativa():
+    """Un mes con pocas BAJA_2 no es una falla: se mide contra lo que se podía ganar."""
+    m = rm.normalizar(_maduras([300e6], [150e6], optima=300e6).assign(foto_mes=[202001, 201912]))
+    assert m["ganancia_oraculo"].tolist() == [900 * 1_072_500] * 2
+    assert m["ganancia_relativa_oraculo"].iloc[0] == pytest.approx(300e6 / (900 * 1_072_500))
+    assert m["ganancia_relativa_optima"].tolist() == [1.0, 0.5]
+    assert m["prevalencia"].iloc[0] == pytest.approx(900 / 150_000)
+    assert m["retroactivo"].tolist() == [False, True]
+    sin_bajas = rm.normalizar(_maduras([0.0], [0.0], optima=0.0).assign(bajas_2=0))
+    assert sin_bajas["ganancia_relativa_oraculo"].isna().all() and sin_bajas["ganancia_relativa_optima"].isna().all()
+
+
+def test_el_acumulado_no_suma_los_retroactivos(tmp_path):
+    corridas, reparaciones, drift, scores = _mundo_202006()
+    maduras = pd.concat([_maduras([100e6], [90e6]).assign(foto_mes=201912), _maduras([10e6, 20e6], [5e6, 5e6])],
+                        ignore_index=True)
+    previo = scores.head(1).assign(foto_mes=201912)
+    tablas = {"corridas": corridas, "reparaciones": reparaciones, "drift": drift, "maduras": maduras,
+              "scores": pd.concat([previo, scores]).replace({"s": "a"}),
+              "solapamiento": pd.DataFrame(columns=["foto_mes", "estrategia_a", "estrategia_b", "jaccard_top"])}
+    html = generar_reporte(tablas, tmp_path, TIEMPO).read_text(encoding="utf-8")
+    assert "<div class='kpi-valor'>30,00M</div>" in html and "130,00M" not in html
+    assert "<b>Producción</b>" in html and "<b>Retroactivos</b>" in html and "<b>100,00M</b>" in html
 
 
 def test_metricas_de_campania():
@@ -163,15 +218,27 @@ def test_tabla_meses_dice_cuando_se_mide_cada_uno():
     assert np.isnan(t.loc[201911, "rotas"]) and t.loc[202001, "rotas"] == 0 and t.loc[202002, "rotas"] == 1
 
 
+def _leer_reentreno(m, reparaciones, psi=0.01, desvio=0.1):
+    psi_score = pd.DataFrame({"foto_mes": [202004], "estrategia": "a", "psi_referencia": psi})
+    esperado = pd.DataFrame({"foto_mes": [202004], "estrategia": "a", "desvio_bajas": desvio, "bajas_esperadas": 1100,
+                             "bajas_reales": 1000})
+    return rm.lectura_reentreno(rm.senales_reentreno(m, reparaciones, "a", psi_score, esperado))
+
+
 def test_lectura_de_reentreno():
-    m = _maduras([1e6] * 4, [1e6] * 4)
-    assert "No hay señal" in rm.lectura_reentreno(m, _reparaciones([]), "a")
+    nada, m = _reparaciones([]), _maduras([1e6] * 4, [1e6] * 4)
+    assert "No hay señal" in _leer_reentreno(m, nada)
+    # una señal indirecta sola no alcanza; las dos juntas, sí
+    assert "Todavía no: " in _leer_reentreno(m, nada, desvio=0.6)
+    assert "Todavía no: " in _leer_reentreno(m, nada, psi=0.4)
+    assert "Conviene evaluarlo: 2 de 3" in _leer_reentreno(m, nada, psi=0.4, desvio=-0.6)
+    # el AUC solo, sí
     m.loc[(m["foto_mes"] == 202004) & (m["estrategia"] == "a"), "auc"] = 0.90
-    assert "Conviene evaluarlo" in rm.lectura_reentreno(m, _reparaciones([]), "a")
-    # si ese mes llegó roto, el AUC baja por el dato: reentrenar no lo arregla
+    assert "Conviene evaluarlo: 1 de 3" in _leer_reentreno(m, nada)
+    # si ese mes llegó roto, falla el dato: reentrenar no lo arregla
     rotas = _reparaciones([(202004, f"c{i}") for i in range(20)])
-    assert "No hay señal" in rm.lectura_reentreno(m, rotas, "a")
-    assert "Todavía no se sabe" in rm.lectura_reentreno(_maduras([1e6], [1e6]), _reparaciones([]), "a")
+    assert "No hay señal" in _leer_reentreno(m, rotas, psi=0.4, desvio=0.6)
+    assert "Todavía no se sabe" in _leer_reentreno(_maduras([1e6], [1e6]), nada)
 
 
 # --- variables rotas ---------------------------------------------------------
@@ -236,7 +303,7 @@ def test_reporte_completo_marca_el_mes_roto(tmp_path):
     assert "se mide al cargar 202008" in html    # 202006 todavía no tiene clase
     assert "&lt;b&gt;" not in html and "&lt;span" not in html  # ninguna celda de HTML sale escapada
     assert "20 variables" in html                # las 20 rotas iguales comparten una fila
-    assert "cae 7.0 puntos" in html
+    assert "cae 7,0 puntos" in html
     assert "Pérdida por el corte" in html
     assert (tmp_path / "alertas.csv").exists()
     assert "1:40 de 15:00" in html  # el presupuesto llega de produccion.yaml (ADR 0018)
@@ -248,3 +315,11 @@ def test_toda_alerta_dice_que_hacer():
     a = rm.alertas(corridas, reparaciones, rm.marcar_recurrentes(rm.marcar_artefactos(drift, reparaciones)),
                    scores.replace({"s": "a"}), _maduras([1e6], [1e6]), "a", TIEMPO)
     assert {"tiempo", "calidad_datos", "corte"} <= set(a["tipo"]) and a["accion"].notna().all()
+
+
+def test_los_numeros_van_con_coma_decimal_y_punto_de_miles():
+    from pipeline.reporte import _numero
+    assert [_numero(x) for x in (0, 1, 0.9, 0.935, 0.0005, -12.5, 4500, 1234567.0, float("inf"))] == [
+        "0", "1", "0,9", "0,935", "0,0005", "−12,5", "4.500", "1.234.567", "—"]
+    assert rm.corte_legible("top_n 4500") == "los 4.500 de mayor probabilidad"
+    assert rm.corte_legible("proporcion 3.5%") == "el 3,5% de mayor probabilidad"

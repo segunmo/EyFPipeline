@@ -1,11 +1,11 @@
 """Etapa `entrenar_multiclase`: los 9 LightGBM multiclase de producción, publicados como `mc_lgbm@<v>`
-(ADR 0026, la pieza B de T7; ADR 0027, la receta de Optuna de T8).
+(ADR 0026, la pieza B de T7; ADR 0028, la receta de Optuna de T8).
 
 Cada versión es una receta de referencia/recetas_2019.json, la que se comparó con el base en
 `comparar_2019` (`RECETAS`):
 - v1: `multiclase`, los params y rondas del base, tres clases, las BAJA_1 a peso 0,5 y el 20 % de
   los CONTINUA (ADR 0026);
-- v2: `multiclase_optuna`, la que encontró la etapa optuna_multiclase (ADR 0027).
+- v2: `multiclase_optuna`, la que encontró la etapa optuna_multiclase (ADR 0028).
 Las dos usan el FE del base (equipo-v2). Cambia solo lo que cambia entre la comparación y producción, igual que con
 los modelos de Pedro:
 - se entrena con 201903–201910 (los mismos meses que los modelos base_lgbm@v1, DESVÍO D11), no
@@ -42,8 +42,8 @@ from fabrica import comparar_2019 as comparar
 from fabrica.publicar_base import MESES_AJUSTE, _commit
 
 MODELO_ID = "mc_lgbm"
-RECETAS = {"v1": "multiclase", "v2": "multiclase_optuna"}  # versión → receta (ADR 0026, 0027)
-VERSION_ACTUAL = "v2"                                     # la de produccion.yaml (ADR 0027)
+RECETAS = {"v1": "multiclase", "v2": "multiclase_optuna"}  # versión → receta (ADR 0026, 0028)
+VERSION_ACTUAL = "v2"                                     # la de produccion.yaml (ADR 0028)
 CARPETA = "fabrica/entrenar_multiclase/"
 
 

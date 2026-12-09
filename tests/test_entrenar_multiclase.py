@@ -46,7 +46,7 @@ def test_retoma_desde_los_checkpoints(mundo, monkeypatch):
 
 
 def test_cada_version_tiene_su_receta():
-    """ADR 0027: v1 es la receta de T7, v2 la de Optuna (T8)."""
+    """ADR 0028: v1 es la receta de T7, v2 la de Optuna (T8)."""
     assert e.RECETAS == {"v1": "multiclase", "v2": "multiclase_optuna"}
     assert e.VERSION_ACTUAL == "v2"
 

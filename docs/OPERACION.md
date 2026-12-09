@@ -27,7 +27,7 @@ Solo leen:
 | `make chequear` | herramientas, credenciales y tfvars |
 | `make plan` | qué cambiaría Terraform, sin cambiar nada |
 | `make estado-nube` | una línea por mes: `ok`, `fallido` (con el paso y el error) o `en_curso` (con la hora de inicio) |
-| `make tablero-nube` | baja el reporte y lo abre |
+| `make tablero-nube` | baja las dos versiones del reporte y las abre: la actual (`reporte/index.html`) y la nueva (`reporte/nueva/index.html`), hasta que el equipo elija (ADR 0027) |
 | `make logs MES=202003` | las líneas del job para ese mes |
 
 Crean, cambian o borran cosas en el proyecto:
@@ -41,7 +41,7 @@ Crean, cambian o borran cosas en el proyecto:
 | `make simular-nube` | sube 202001 → 202006 de a uno, espera el `ok` de cada uno y frena en el primero que no termina bien |
 | `make reprocesar-nube MES=202003` | libera el ledger y relanza el job (sin volver a subir el archivo) |
 | `make publicar-br-nube` | publica `br_lgbm@v1` (los 9 LightGBM y el imputador de `experimentos/bayesian_ridge/`, ADR 0023) en el bucket de modelos. Una sola vez; `make levantar` ya lo hace |
-| `make entrenar ETAPA=entrenar_multiclase MAQUINA=e2-highmem-16` | entrena en Cloud Batch los 9 LightGBM multiclase y publica `mc_lgbm@v2` (la alternativa `mc_9s`, ADR 0026 y 0027; `--version v1` es la receta anterior). Una sola vez, menos de 1 h; si el spot corta, retoma desde la última semilla. `make levantar` NO lo hace |
+| `make entrenar ETAPA=entrenar_multiclase MAQUINA=e2-highmem-16` | entrena en Cloud Batch los 9 LightGBM multiclase y publica `mc_lgbm@v2` (la alternativa `mc_9s`, ADR 0026 y 0028; `--version v1` es la receta anterior). Una sola vez, menos de 1 h; si el spot corta, retoma desde la última semilla. `make levantar` NO lo hace |
 | `make reset-nube` | vuelve los datos a 2019 (borra todo lo de 2020, también la historia imputada de 2020; no toca los modelos) |
 | `make destruir` | borra toda la infra menos el bucket de modelos y el estado de Terraform |
 | `make entrenar ETAPA=<etapa>` | un job de Cloud Batch en una VM spot, con la misma imagen |
@@ -53,11 +53,14 @@ Crean, cambian o borran cosas en el proyecto:
 - **Subí un archivo con otro nombre** (`notas.txt`, `202007 (1).csv`). El workflow lo ignora y lo deja en su log. No corre nada.
 - **Subí dos veces el mismo mes.** El segundo job ve el ledger y termina sin hacer nada (ADR 0004). Si el archivo nuevo es una corrección, `make reprocesar-nube`.
 - **Un mes tardó más de 15 min.** El reporte lo marca `SUPERA 15 MIN` (y `SIN MARGEN` desde los 12). La sección Tiempos dice cuál fue el paso más lento. La salida es válida: no hay que reprocesar.
-- **Llegaron variables rotas** (una columna que falta, toda en cero, vacía, con texto o de más). El mes no falla: `reparar` la deja en nulo, o la descarta si está de más. La sección Calidad de datos dice cuáles fueron y qué se hizo. Si el origen manda el archivo corregido, se sube y se corre `make reprocesar-nube MES=<m>`.
+- **Llegaron variables rotas** (una columna que falta, toda en cero, vacía, con texto o de más). El mes no falla: `reparar` la deja en nulo, o la descarta si está de más. La sección Calidad de datos dice cuáles fueron y qué hizo cada estrategia con ellas. Si el origen manda el archivo corregido, se sube y se corre `make reprocesar-nube MES=<m>`.
 - **`CALIDAD DE DATOS` en rojo** (10 o más variables rotas y los scores corridos). La salida existe, pero es poco confiable: pedir el archivo corregido y reprocesar.
 - **Llegó un mes salteado** (202008 sin 202007). Falla en `validar_entrada`, sin escribir salida. Se procesa el que falta y después `make reprocesar-nube MES=202008`.
 - **El archivo no trae `numero_de_cliente`, tiene clientes repetidos, trae la clase u otro `foto_mes`.** Falla en `validar_entrada`: seguir daría un resultado equivocado. Hay que pedir otro archivo, subirlo y reprocesar.
-- **Baja el AUC o hay `DRIFT REAL`.** No se toca nada en el momento. El anexo B del reporte dice si conviene evaluar un reentreno.
+- **Baja el AUC, hay `DRIFT REAL` o `EVALUAR REENTRENO`.** No se toca nada en el momento. El anexo B del reporte muestra las tres señales y dice si conviene evaluar un reentreno.
+- **`POSIBLE ROTURA PARCIAL`.** Una variable cambió fuerte el mismo mes en que otras de su familia llegaron rotas. El dato no se tocó: preguntar por ella al pedir el archivo corregido.
+- **`HISTORIA ROTA`.** El mes llegó bien, pero sus features miran un mes anterior roto. La salida es válida. Se arregla reprocesando el mes roto y los siguientes.
+- **El reporte nuevo dice `NO DISPONIBLE`, o no se actualizó.** No se pudo calcular una de sus tablas. Los envíos del mes son válidos: no hay que reprocesar por eso.
 - **Hay que cambiar la campeona, el corte o sumar una estrategia.** Se edita `pipeline/produccion.yaml` y se corre `make imagen`. Vale desde el mes siguiente.
 - **Falla `imputar` con "no coincide con el sha256"** o **"no existe en el catálogo" para `br_lgbm@v1`**. Falta publicar el modelo (`make publicar-br-nube`) o el imputador del bucket no es el revisado. Si no hay tiempo de arreglarlo, sacar `br_9s` de `produccion.yaml` y `make imagen`: el base no lo necesita.
 - **Falla `puntuar` con "no existe en el catálogo" para `mc_lgbm@v2`**. Falta entrenar la multiclase (`make entrenar ETAPA=entrenar_multiclase MAQUINA=e2-highmem-16`). Si no hay tiempo, sacar `mc_9s` de `produccion.yaml` y `make imagen`.

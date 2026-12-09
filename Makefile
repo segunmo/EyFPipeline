@@ -16,7 +16,7 @@ sembrar:            ## historia 2019 + input/ simulados 202001–202006 (desde d
 publicar-base:      ## los 9 LightGBM de experimentos/base/ al catálogo como base_lgbm@v1 (ADR 0019)
 	$(PY) -m fabrica.publicar_base
 
-entrenar-multiclase: ## entrena los 9 LightGBM multiclase y los publica como mc_lgbm@v2 (ADR 0026 y 0027; <1 h, ~32 GB de RAM)
+entrenar-multiclase: ## entrena los 9 LightGBM multiclase y los publica como mc_lgbm@v2 (ADR 0026 y 0028; <1 h, ~32 GB de RAM)
 	$(PY) -m fabrica.entrenar_multiclase
 
 publicar-br:        ## los 9 LightGBM + el imputador de experimentos/bayesian_ridge/ como br_lgbm@v1 (ADR 0023)
@@ -37,7 +37,7 @@ reprocesar:         ## make reprocesar MES=202003
 estado:             ## estado de cada mes según el ledger
 	$(PY) -m pipeline.operar estado
 
-tablero:            ## abre el reporte local
-	open work/local/salidas/reporte/index.html
+tablero:            ## abre las dos versiones del reporte local
+	open work/local/salidas/reporte/index.html work/local/salidas/reporte/nueva/index.html
 
 include nube.mk

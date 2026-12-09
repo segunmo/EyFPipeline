@@ -22,7 +22,7 @@ Escrito el 2026-12-05 sobre `main` en `2ea411c` (pipeline local + nube levantada
 | T5 | Reentreno dentro de la ventana de 15 min, con la receta fijada en 2019 | T2, T3, T4a | pendiente (después de T6) |
 | T6 | Bayesian Ridge de Pedro como estrategia retadora (ADR 0023) y comparación con el base en 2019 | T2, T3 | hecha (2026-12-07, ADR 0025): BR empata con el base; `base_9s` campeona, cortes fijados; desplegado en la nube |
 | T7 | Ideas de la estrategia ganadora de la primera competencia (Emmanuel Valdez), de a un eje por vez. Experimento A: FE con tratamiento de drift | T6 | en curso (2026-12-07): A no se adopta (gana 201910, pierde 201909); B adoptada como alternativa `mc_9s` (ADR 0026), corrida en la nube (202005 tardó 12:50; `br_9s` se queda); siguiente candidato: promedio base + multiclase |
-| T8 | Búsqueda de hiperparámetros (Optuna) para la multiclase, en Cloud Batch | T7 (pieza B) | hecha (2026-12-08): empata con la multiclase de hoy y puntúa en la mitad de tiempo; `mc_9s` pasa a `mc_lgbm@v2` (ADR 0027). Falta medir el tiempo en la nube |
+| T8 | Búsqueda de hiperparámetros (Optuna) para la multiclase, en Cloud Batch | T7 (pieza B) | hecha (2026-12-08): empata con la multiclase de hoy y puntúa en la mitad de tiempo; `mc_9s` pasa a `mc_lgbm@v2` (ADR 0028). Falta medir el tiempo en la nube |
 
 Orden sugerido: **T4a** (es una decisión corta y cambia los criterios de T2 y T3) y **T1** en paralelo → **T2** → **T3** → **T5** → **T4b** y la actualización final de T1.
 
@@ -474,7 +474,7 @@ Se prueban de a una pieza, contra el base, con `fabrica/comparar_2019.py` (ceter
 - **`comparar_2019`, 9 semillas, IC 90 %:**
   - Contra `multiclase`: empate. En top 4.500, −1,9 M [−11,0; +6,6] en 201909 y +3,3 M [−4,4; +12,1] en 201910.
   - Contra el base: +15,5 M [+5,5; +25,3] en 201910 (top 4.500) y −6,5 M [−15,4; +3,3] en 201909.
-- **Decisión (ADR 0027, aceptado):** `mc_9s` pasa a `mc_lgbm@v2`, con esta receta, 201903–10 y 841 rondas. El motivo es el tiempo, no la ganancia: puntúa en ~0,5 veces el tiempo de v1. Publicado desde Batch (32 min).
+- **Decisión (ADR 0028, aceptado):** `mc_9s` pasa a `mc_lgbm@v2`, con esta receta, 201903–10 y 841 rondas. El motivo es el tiempo, no la ganancia: puntúa en ~0,5 veces el tiempo de v1. Publicado desde Batch (32 min).
 - **Falta:** medir `puntuar` en la nube reprocesando un mes (con OK del alumno) y actualizar el bloque `tiempos` de la simulación.
 
 ## Pendientes sueltos (no son tareas grandes)

@@ -77,8 +77,8 @@ reprocesar-nube:    ## make reprocesar-nube MES=202003
 estado-nube:        ## estado de cada mes según el ledger del bucket
 	$(NUBE) $(PY) -m pipeline.operar estado
 
-tablero-nube:       ## baja el reporte y lo abre
-	mkdir -p work/tablero && gcloud storage cp "gs://$(call out,bucket_salidas)/reporte/*" work/tablero/ && open work/tablero/index.html
+tablero-nube:       ## baja las dos versiones del reporte y las abre
+	mkdir -p work/tablero && gcloud storage cp -r "gs://$(call out,bucket_salidas)/reporte/*" work/tablero/ && open work/tablero/index.html work/tablero/nueva/index.html
 
 logs:               ## make logs MES=202003: las líneas del job para ese mes
 	gcloud logging read 'resource.type="cloud_run_job" AND textPayload:"[$(MES)]"' --limit 200 --format 'value(textPayload)' --order asc
