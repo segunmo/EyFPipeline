@@ -363,3 +363,8 @@ Optuna 5.1.0 entró a `requirements.txt`. 212 tests pasan. Falta correrla en Clo
 - `entrenar_multiclase` ahora tiene un mapa versión → receta; v2 es la versión por defecto.
 - v2 se publicó desde Batch y `produccion.yaml` ya lo usa. La imagen está rearmada.
 - Falta medir el tiempo en la nube (reprocesar un mes, con OK). Detalle en T8. |
+| 2026-12-08 | **Merge de `origin/main`:** el reporte de dos versiones (Pedro Franz, ADR 0027) y los modelos target (Pedro Bosch, `experimentos/target/`). El ADR de v2 pasó a ser el **0028**. Nuevas tareas: T9 (modelo target) y T10 (entradas problemáticas). |
+| 2026-12-09 | **Corrida limpia en la nube con `mc_lgbm@v2`** (con OK del alumno): reset, retroactivo y `simular-nube` 202001–06. Todo `ok`.
+- `puntuar` bajó a 128–227 s (antes 224–317). El mes completo tardó 6:15–13:14; el peor fue 202006, que estuvo lento en todos sus pasos.
+- Ganancia real 201911–202004: `mc_9s` 1.331,0 M, `base_9s` 1.324,4, `br_9s` 1.321,1 y `base_9s_prop` 1.303,1.
+- El tablero ya tiene las dos versiones del reporte. La simulación tiene los tiempos nuevos. |

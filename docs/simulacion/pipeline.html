@@ -19,10 +19,10 @@
 -->
 <script id="tiempos" type="application/json">
 {
-  "fuente": "ledger de make simular-nube 202001–06 en Cloud Run (8 vCPU / 32 GiB), con las 4 estrategias de produccion.yaml (base_9s, base_9s_prop, br_9s y mc_9s: dos FE, tres conjuntos de modelos); promedio de los 6 meses",
-  "medido_el": "2026-12-08",
+  "fuente": "ledger de make simular-nube 202001–06 en Cloud Run (8 vCPU / 32 GiB), con las 4 estrategias de produccion.yaml (base_9s, base_9s_prop, br_9s y mc_9s con mc_lgbm@v2: dos FE, tres conjuntos de modelos); promedio de los 6 meses",
+  "medido_el": "2026-12-09",
   "plataforma": "Cloud Run",
-  "nota": "La espera desde la subida hasta que arranca el job se midió entera (50–128 s, promedio 86); cómo se reparte entre notificación, Eventarc y arranque es estimado. Los pasos reclamar y cerrar también son estimados. puntuar suma ~2,5–3 min con los 9 modelos multiclase de mc_9s, medido con mc_lgbm@v1 (ADR 0026); con mc_lgbm@v2 (ADR 0028) se espera la mitad, falta medirlo.",
+  "nota": "La espera desde la subida hasta que arranca el job se midió entera (43–141 s, promedio 83); cómo se reparte entre notificación, Eventarc y arranque es estimado. Los pasos reclamar y cerrar también son estimados. Con mc_lgbm@v2 (ADR 0028) puntuar bajó de 224–317 s a 128–227 s. La variación entre meses es grande (features va de 126 a 286 s y no depende de los modelos): es ruido de la máquina de Cloud Run. reporte arma las dos versiones (ADR 0027).",
   "limites_s": {
     "limite": 900,
     "margen": 720,
@@ -36,23 +36,23 @@
     "arranque_job": 81
   },
   "espera_medida_s": {
-    "promedio": 86,
-    "min": 50,
-    "max": 128
+    "promedio": 83,
+    "min": 43,
+    "max": 141
   },
   "pasos_s": {
     "reclamar": 0.2,
-    "validar_entrada": 6.89,
-    "reparar": 2.76,
-    "agregar_historia": 2.64,
-    "reconstruir_clase": 2.09,
-    "imputar": 24.66,
-    "features": 212.39,
-    "drift": 3.2,
-    "puntuar": 287.24,
-    "elegir": 0.88,
-    "madurar": 15.14,
-    "reporte": 5.02,
+    "validar_entrada": 6.38,
+    "reparar": 3.35,
+    "agregar_historia": 2.51,
+    "reconstruir_clase": 1.93,
+    "imputar": 23.14,
+    "features": 182.43,
+    "drift": 2.99,
+    "puntuar": 164.58,
+    "elegir": 0.83,
+    "madurar": 15.43,
+    "reporte": 27.28,
     "cerrar": 0.3
   },
   "pasos_estimados": [
@@ -60,12 +60,42 @@
     "cerrar"
   ],
   "meses_medidos": [
-    {"mes": 202001, "espera": 70, "job": 521, "total": 590},
-    {"mes": 202002, "espera": 87, "job": 554, "total": 640},
-    {"mes": 202003, "espera": 61, "job": 573, "total": 634},
-    {"mes": 202004, "espera": 122, "job": 585, "total": 708},
-    {"mes": 202005, "espera": 128, "job": 642, "total": 770},
-    {"mes": 202006, "espera": 50, "job": 504, "total": 553}
+    {
+      "mes": 202001,
+      "espera": 50,
+      "job": 325,
+      "total": 375
+    },
+    {
+      "mes": 202002,
+      "espera": 116,
+      "job": 464,
+      "total": 580
+    },
+    {
+      "mes": 202003,
+      "espera": 43,
+      "job": 366,
+      "total": 409
+    },
+    {
+      "mes": 202004,
+      "espera": 73,
+      "job": 376,
+      "total": 449
+    },
+    {
+      "mes": 202005,
+      "espera": 72,
+      "job": 402,
+      "total": 475
+    },
+    {
+      "mes": 202006,
+      "espera": 141,
+      "job": 653,
+      "total": 794
+    }
   ]
 }
 </script>
@@ -284,7 +314,7 @@
      "que": "PSI de cada variable contra 201912 (el último mes sembrado) y contra el mes anterior.",
      "toca": [{"nodo": "datos", "modo": "escribe", "ruta": "metricas/drift/foto_mes=<m>/"}], "adr": []},
     {"id": "puntuar", "funcion": "_puntuar", "archivo": "pipeline/estrategias/",
-     "que": "Cada estrategia de `produccion.yaml` puntúa a todos los clientes con las features del FE de sus modelos: `base_9s` (campeona, top 4.500) y `base_9s_prop` (3,5 % de los clientes) con `equipo-v2`, `br_9s` con `bayesian-ridge-v4` (retadora, ADR 0023 y 0025) y `mc_9s` (alternativa multiclase, top 4.500, ADR 0026) también con `equipo-v2`: suma P(BAJA_1) + P(BAJA_2) y corrige el submuestreo de los CONTINUA con el factor de su manifiesto. Las que solo cambian el corte comparten la probabilidad: se puntúa una vez. Cada modelo se baja una vez y se verifica su manifiesto (sha256, `fe_version`, meses de ajuste). Son 27 LightGBM (3 conjuntos de 9) para 4 estrategias. Es el paso más largo del mes: 224–317 s en Cloud Run (2026-12-08), de los que los 9 multiclase (3 árboles por ronda) son ~2,5–3 min con `mc_lgbm@v1`; `mc_lgbm@v2` (ADR 0028, árboles de 30 hojas y 841 rondas) debería tardar la mitad, falta medirlo en la nube. Cambiar un corte no cuesta tiempo; sumar un conjunto de modelos, sí.",
+     "que": "Cada estrategia de `produccion.yaml` puntúa a todos los clientes con las features del FE de sus modelos: `base_9s` (campeona, top 4.500) y `base_9s_prop` (3,5 % de los clientes) con `equipo-v2`, `br_9s` con `bayesian-ridge-v4` (retadora, ADR 0023 y 0025) y `mc_9s` (alternativa multiclase, top 4.500, ADR 0026) también con `equipo-v2`: suma P(BAJA_1) + P(BAJA_2) y corrige el submuestreo de los CONTINUA con el factor de su manifiesto. Las que solo cambian el corte comparten la probabilidad: se puntúa una vez. Cada modelo se baja una vez y se verifica su manifiesto (sha256, `fe_version`, meses de ajuste). Son 27 LightGBM (3 conjuntos de 9) para 4 estrategias. Con `mc_lgbm@v1` era el paso más largo del mes (224–317 s en Cloud Run, 2026-12-08). Con `mc_lgbm@v2` (ADR 0028, árboles de 30 hojas y 841 rondas) tardó 128–227 s (2026-12-09), a la par de features. Cambiar un corte no cuesta tiempo; sumar un conjunto de modelos, sí.",
      "toca": [{"nodo": "modelos", "modo": "lee", "ruta": "catalogo/<id>/<version>/"}, {"nodo": "datos", "modo": "escribe", "ruta": "scores/foto_mes=<m>/estrategia=…/"}], "adr": ["0010", "0019", "0023", "0025", "0026"]},
     {"id": "elegir", "funcion": "_elegir", "archivo": "pipeline/produccion.py",
      "que": "La campeona de `produccion.yaml` define `probabilidad`, `enviar` y `ranking` en la salida del mes.",

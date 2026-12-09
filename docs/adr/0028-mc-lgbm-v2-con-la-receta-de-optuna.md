@@ -84,3 +84,8 @@ Lectura:
 - **Costo de entrenar:** menos que la hora de v1 en una `e2-highmem-16` spot: en `comparar_2019` cada modelo de la receta nueva tardó ~3 min.
 - **Local:** como con v1, los modelos no están en el repo. Para correr el pipeline local hay que entrenarlos con `make entrenar-multiclase` o comentar la línea de `mc_9s`.
 - **Lo que queda de T8:** la búsqueda no exploró `continua_conservada` por encima de 0,5. El ganador quedó en 0,16, lejos del borde, así que no hace falta abrir el rango.
+
+> Nota (2026-12-09): medido en la nube con `make simular-nube` 202001–06, con las 4 estrategias. Todos los meses quedaron `ok`.
+> - `puntuar` tardó 128–227 s, contra 224–317 s con v1. El job tardó 325–653 s y el mes completo, desde la subida, 6:15–13:14.
+> - 202006 fue el más lento: `features`, que no depende del modelo, tardó 286 s contra 126–182 s en los otros meses. Es ruido de la máquina de Cloud Run.
+> - Ganancia real 201911–202004 (informativa): `mc_9s` con v2 1.331,0 M, con v1 1.337,6 M, y `base_9s` 1.324,4 M. La diferencia entre v1 y v2 es del orden del ruido, como en 2019.
